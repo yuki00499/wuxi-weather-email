@@ -7,3 +7,5 @@ __azurite_*
 .venv/
 venv/
 .env.local
+*.log
+.agents/

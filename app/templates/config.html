@@ -33,7 +33,7 @@
     <section class="form-section">
         <div class="section-copy">
             <h2>天气内容</h2>
-            <p>wttr.in 支持拼音、英文城市名和部分机场代码。</p>
+            <p>Open-Meteo 支持中文、英文城市名和坐标（如 30.07,118.57）。</p>
         </div>
         <div class="form-grid">
             <div class="field">
@@ -42,7 +42,7 @@
             </div>
             <div class="field">
                 <label for="city">城市代码</label>
-                <input type="text" id="city" name="city" value="{{ task.city }}" placeholder="Wuxi" required>
+                <input type="text" id="city" name="city" value="{{ task.city }}" placeholder="Wuxi 或 30.07,118.57" required>
             </div>
             <div class="field field-wide">
                 <label for="subject_prefix">邮件主题前缀</label>

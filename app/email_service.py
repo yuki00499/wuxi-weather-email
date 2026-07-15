@@ -11,48 +11,124 @@ from email.utils import formataddr
 
 import pytz
 
-from app.weather import WEATHER_ICONS, WIND_CN, build_suggestion, translate_desc
-from app.chart import build_temperature_chart
+from app.weather import (
+    weather_code_to_cn,
+    weather_code_to_icon,
+    build_suggestion,
+)
+from app.chart import build_temperature_chart, build_forecast_chart
 
 log = logging.getLogger(__name__)
 
 TZ = pytz.timezone("Asia/Hong_Kong")
 
-WEEKDAY_CN = {"Monday": "周一", "Tuesday": "周二", "Wednesday": "周三", "Thursday": "周四", "Friday": "周五", "Saturday": "周六", "Sunday": "周日"}
+WEEKDAY_CN = {0: "周一", 1: "周二", 2: "周三", 3: "周四", 4: "周五", 5: "周六", 6: "周日"}
+
+
+def _build_highlights(current, daily_today):
+    """根据今日天气生成 1-2 条要点"""
+    highlights = []
+    temp = current["temp_c"]
+    wc = current["weather_code"]
+    uv = current["uv_index"]
+    wind = current["wind_speed_kmh"]
+    rain_prob = daily_today.get("precip_prob_max", 0) if daily_today else 0
+
+    if temp >= 35:
+        highlights.append("🔥 高温预警，今日最高可达 " + str(round(temp)) + "°C，注意防暑")
+    elif temp >= 33:
+        highlights.append("☀️ 今天较热，最高 " + str(round(temp)) + "°C，注意补水")
+    elif temp <= 5:
+        highlights.append("❄️ 天气寒冷，注意保暖")
+
+    rainy_codes = {51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99}
+    if wc in rainy_codes or rain_prob >= 50:
+        highlights.append("☔ 今天有雨，降雨概率 " + str(rain_prob) + "%，出门请带伞")
+    elif rain_prob >= 30:
+        highlights.append("🌂 降雨概率 " + str(rain_prob) + "%，建议随身带伞")
+
+    if uv >= 5:
+        highlights.append("🧴 紫外线指数 " + str(uv) + "，出门注意防晒")
+
+    if wind >= 30:
+        highlights.append("🌬️ 风力较大（" + str(wind) + " km/h），注意防风")
+
+    return highlights[:2]
+
+
+def _build_daily_cards(daily_list):
+    """生成未来几日卡片 + CSS 趋势条的 HTML"""
+    if not daily_list:
+        return ""
+
+    global_min = min(d["min_c"] for d in daily_list)
+    global_max = max(d["max_c"] for d in daily_list)
+    span = global_max - global_min
+    if span < 1:
+        span = 1
+
+    def pct(val):
+        return round((val - global_min) / span * 100, 1)
+
+    cards = ""
+    for d in daily_list:
+        left_pct = pct(d["min_c"])
+        width_pct = pct(d["max_c"]) - left_pct
+        icon = weather_code_to_icon(d["weather_code"])
+        cards += f"""<tr>
+<td style="padding:10px 8px;font-size:13px;color:#708090;white-space:nowrap;border-bottom:1px solid #e8e8e8;">{d['date_label']}</td>
+<td style="padding:10px 8px;font-size:15px;text-align:center;border-bottom:1px solid #e8e8e8;">{icon}</td>
+<td style="padding:10px 8px;border-bottom:1px solid #e8e8e8;">
+<div style="position:relative;height:16px;background:#f0f0f0;border-radius:8px;overflow:hidden;min-width:100px;">
+<div style="position:absolute;left:{left_pct}%;width:{width_pct}%;height:100%;background:linear-gradient(90deg,#708090,#36454f);border-radius:8px;"></div>
+</div>
+</td>
+<td style="padding:10px 8px;font-size:13px;text-align:right;white-space:nowrap;border-bottom:1px solid #e8e8e8;"><span style="color:#c96f5d;font-weight:700;">{d['max_c']:.0f}°</span> <span style="color:#708090;">{d['min_c']:.0f}°</span></td>
+</tr>"""
+    return f"""<table style="width:100%;border-collapse:collapse;">
+<tr><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:left;border-bottom:1px solid #d3d3d3;">日期</th><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:center;border-bottom:1px solid #d3d3d3;">天气</th><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:left;border-bottom:1px solid #d3d3d3;">温度范围</th><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:right;border-bottom:1px solid #d3d3d3;">最高 / 最低</th></tr>
+{cards}</table>"""
 
 
 def build_html(data, config):
-    """构建天气 HTML 邮件 (城市名、发送时间等从 config 注入)"""
-    city_name = config.get("city_display_name", "无锡")
+    """构建天气 HTML 邮件"""
+    city_name = config.get("city_display_name", "")
+    if not city_name and data.get("location"):
+        city_name = data["location"].get("name", "")
+    if not city_name:
+        city_name = "无锡"
+
     send_hour = int(config.get("send_hour", 8))
     send_minute = int(config.get("send_minute", 0))
 
-    current = data["current_condition"][0]
-    weather = data["weather"][0]
-    astronomy = weather["astronomy"][0]
-    hourly = weather["hourly"]
+    current = data["current"]
+    daily_list = data.get("daily", [])
+    hourly = data.get("hourly", [])
+    daily_today = daily_list[0] if daily_list else None
 
-    weather_code = current["weatherCode"]
-    weather_icon = WEATHER_ICONS.get(weather_code, "🌅️")
-    weather_desc = translate_desc(current["weatherDesc"][0]["value"])
-    temp_c = current["temp_C"]
-    feels = current["FeelsLikeC"]
+    weather_code = current["weather_code"]
+    weather_icon = weather_code_to_icon(weather_code)
+    weather_desc = weather_code_to_cn(weather_code)
+    temp_c = current["temp_c"]
+    feels = current["feels_like_c"]
     humidity = current["humidity"]
-    wind_dir = current["winddir16Point"]
-    wind_cn = WIND_CN.get(wind_dir, wind_dir)
-    wind_speed = current["windspeedKmph"]
-    visibility = current["visibility"]
-    uv = current["uvIndex"]
-    max_temp = weather["maxtempC"]
-    min_temp = weather["mintempC"]
-    sunrise = astronomy["sunrise"]
-    sunset = astronomy["sunset"]
+    wind_cn = current["wind_dir_text"]
+    wind_speed = current["wind_speed_kmh"]
+    visibility = current["visibility_km"]
+    uv = current["uv_index"]
+
     now = datetime.now(TZ)
-    today_str = now.strftime("%Y-%m-%d") + " " + WEEKDAY_CN.get(now.strftime("%A"), now.strftime("%A"))
+    wd = WEEKDAY_CN.get(now.weekday(), "")
+    today_str = now.strftime("%Y-%m-%d") + " " + wd
 
-    suggestion_text = build_suggestion(temp_c, weather_code)
+    # Highlights
+    highlights = _build_highlights(current, daily_today)
+    highlights_html = ""
+    if highlights:
+        items = "".join(f'<div style="font-size:14px;line-height:1.6;color:#36454f;">{h}</div>' for h in highlights)
+        highlights_html = f'<div style="padding:16px 20px;margin:0 32px 6px;background:#f5f5f5;border:1px solid #d3d3d3;border-radius:8px;">{items}</div>'
 
-    # ── 生成气温趋势图表 ──
+    # Chart
     chart_html = ""
     try:
         chart_b64 = build_temperature_chart(data)
@@ -60,68 +136,62 @@ def build_html(data, config):
             chart_html = (
                 '<div class="chart-section">'
                 '<img src="data:image/png;base64,' + chart_b64 + '" '
-                'style="width:100%;max-width:576px;display:block;margin:0 auto;border-radius:8px;border:1px solid #e4dfd7;" '
+                'style="width:100%;max-width:576px;display:block;margin:0 auto;border-radius:8px;border:1px solid #d3d3d3;" '
                 'alt="气温趋势图">'
                 '</div>'
             )
         else:
-            log.warning("Chart generation returned no data, skipping chart in email")
+            log.warning("Chart generation returned no data, skipping")
     except Exception as exc:
         log.warning("Failed to generate temperature chart: %s", exc)
 
+    # Hourly table
     hourly_rows = ""
+    current_hour = now.hour
     for h in hourly:
-        hour_str = f"{int(h['time']) // 100:02d}:00"
-        h_icon = WEATHER_ICONS.get(h["weatherCode"], "🌅️")
-        h_desc = translate_desc(h["weatherDesc"][0]["value"])
-        h_temp = h["tempC"]
-        h_rain = h["chanceofrain"]
+        h_icon = weather_code_to_icon(h["weather_code"])
+        h_desc = weather_code_to_cn(h["weather_code"])
+        h_temp = h["temp_c"]
+        h_rain = h["precip_prob"]
+        is_now = int(h["time"].split(":")[0]) == current_hour
+        bg = 'background:#f0f4f8;' if is_now else ''
         hourly_rows += (
-            f"<tr>"
-            f"<td class='td-time'>{hour_str}</td>"
-            f"<td>{h_icon} {h_desc}</td>"
-            f"<td class='td-num'>{h_temp}°C</td>"
-            f"<td class='td-num'>{h_rain}%</td>"
+            f"<tr style=\"{bg}\">"
+            f"<td style=\"padding:10px 8px;font-size:13px;color:#708090;white-space:nowrap;border-bottom:1px solid #e8e8e8;\">{h['time']}</td>"
+            f"<td style=\"padding:10px 8px;font-size:13px;text-align:center;border-bottom:1px solid #e8e8e8;\">{h_icon} {h_desc}</td>"
+            f"<td style=\"padding:10px 8px;font-size:13px;text-align:right;white-space:nowrap;border-bottom:1px solid #e8e8e8;\">{h_temp:.0f}°C</td>"
+            f"<td style=\"padding:10px 8px;font-size:13px;text-align:right;white-space:nowrap;border-bottom:1px solid #e8e8e8;\">{h_rain}%</td>"
             f"</tr>"
         )
 
-
-    # 未来几日天气表格
-    future_rows = ""
-    future_days = data.get("weather", [])[1:]
-    for day in future_days:
-        day_date = day.get("date", "")
-        try:
-            dt = datetime.strptime(day_date, "%Y-%m-%d")
-            day_label = f"{dt.month}月{dt.day}日 " + WEEKDAY_CN.get(dt.strftime("%A"), dt.strftime("%A"))
-        except (ValueError, TypeError):
-            day_label = day_date
-        day_max = day.get("maxtempC", "")
-        day_min = day.get("mintempC", "")
-        day_hourly = day.get("hourly", [])
-        rep = day_hourly[0] if day_hourly else {}
-        for h in day_hourly:
-            try:
-                htime = int(h.get("time", 0))
-            except (ValueError, TypeError):
-                htime = 0
-            if htime in (1100, 1200, 1300, 1400):
-                rep = h
-                break
-        d_icon = WEATHER_ICONS.get(rep.get("weatherCode", ""), "☀️")
-        d_desc = ""
-        if rep.get("weatherDesc"):
-            d_desc = translate_desc(rep["weatherDesc"][0]["value"])
-        d_rain = rep.get("chanceofrain", "")
-        future_rows += (
-            f"<tr>"
-            f"<td class='td-time'>{day_label}</td>"
-            f"<td>{d_icon} {d_desc}</td>"
-            f"<td class='td-num'>{day_max}°C</td>"
-            f"<td class='td-num'>{day_min}°C</td>"
-            f"<td class='td-num'>{d_rain}%</td>"
-            f"</tr>"
+    # Suggestion
+    suggestion_items = build_suggestion(temp_c, weather_code, uv)
+    suggestion_html = ""
+    if suggestion_items:
+        items = "".join(
+            f'<div style="font-size:13px;line-height:1.8;color:#36454f;">{s["icon"]} {s["text"]}</div>'
+            for s in suggestion_items
         )
+        suggestion_html = f'<div class="suggestion">{items}</div>'
+
+    # Forecast chart
+    forecast_chart_html = ""
+    try:
+        fc_b64 = build_forecast_chart(data)
+        if fc_b64:
+            forecast_chart_html = (
+                '<div class="chart-section">'
+                '<img src="data:image/png;base64,' + fc_b64 + '" '
+                'style="width:100%;max-width:576px;display:block;margin:0 auto;border-radius:8px;border:1px solid #d3d3d3;" '
+                'alt="多日气温趋势图">'
+                '</div>'
+            )
+    except Exception as exc:
+        log.warning("Failed to generate forecast chart: %s", exc)
+
+    # Multi-day forecast cards
+    daily_cards_html = _build_daily_cards(daily_list) if daily_list else ""
+
     html = f"""<!DOCTYPE html>
 <html lang=zh-CN>
 <head>
@@ -129,36 +199,31 @@ def build_html(data, config):
 <meta name=viewport content='width=device-width,initial-scale=1'>
 <title>{city_name}天气日报</title>
 <style>
-    body {{ margin:0; padding:0; background:#f4f1ec; font-family:'Microsoft YaHei','PingFang SC','Segoe UI',Arial,sans-serif; color:#24272b; }}
-    .shell {{ width:100%; background:#f4f1ec; padding:28px 0; }}
-    .container {{ max-width:640px; margin:0 auto; background:#ffffff; border:1px solid #e4dfd7; border-radius:8px; overflow:hidden; }}
-    .header {{ padding:28px 32px 22px; border-bottom:1px solid #ece7df; }}
-    .kicker {{ margin:0 0 8px; font-size:12px; letter-spacing:1.6px; color:#6c817d; font-weight:700; text-transform:uppercase; }}
-    .title {{ margin:0; font-size:24px; line-height:1.25; color:#1f2328; font-weight:700; }}
-    .date {{ margin-top:8px; font-size:13px; color:#747b84; }}
+    body {{ margin:0; padding:0; background:#f5f5f5; font-family:'DejaVu Sans','Microsoft YaHei','PingFang SC','Segoe UI',Arial,sans-serif; color:#36454f; }}
+    .shell {{ width:100%; background:#f5f5f5; padding:28px 0; }}
+    .container {{ max-width:640px; margin:0 auto; background:#ffffff; border:1px solid #d3d3d3; border-radius:8px; overflow:hidden; }}
+    .header {{ padding:28px 32px 22px; border-bottom:1px solid #e8e8e8; }}
+    .kicker {{ margin:0 0 8px; font-size:12px; letter-spacing:1.6px; color:#708090; font-weight:700; text-transform:uppercase; }}
+    .title {{ margin:0; font-size:24px; line-height:1.25; color:#36454f; font-weight:700; }}
+    .date {{ margin-top:8px; font-size:13px; color:#708090; }}
     .hero {{ padding:30px 32px 24px; }}
     .hero-table {{ width:100%; border-collapse:collapse; }}
     .hero-icon {{ width:96px; font-size:58px; line-height:1; vertical-align:middle; }}
-    .temperature {{ margin:0; font-size:58px; line-height:1; color:#1f2328; font-weight:300; letter-spacing:0; }}
-    .weather-desc {{ margin-top:8px; font-size:15px; color:#5d646d; }}
-    .pill {{ display:inline-block; margin-top:12px; padding:6px 10px; border-radius:999px; background:#edf4f2; color:#2f5f5b; font-size:12px; font-weight:700; }}
+    .temperature {{ margin:0; font-size:58px; line-height:1; color:#36454f; font-weight:300; letter-spacing:0; }}
+    .weather-desc {{ margin-top:8px; font-size:15px; color:#708090; }}
+    .pill {{ display:inline-block; margin-top:12px; padding:6px 10px; border-radius:999px; background:#f0f0f0; color:#36454f; font-size:12px; font-weight:700; }}
     .details {{ width:calc(100% - 64px); margin:0 32px 8px; border-collapse:separate; border-spacing:0 10px; }}
-    .detail-item {{ width:50%; padding:14px 16px; background:#fbfaf8; border-top:1px solid #ece7df; border-bottom:1px solid #ece7df; }}
-    .detail-left {{ border-left:1px solid #ece7df; border-radius:8px 0 0 8px; }}
-    .detail-right {{ border-right:1px solid #ece7df; border-radius:0 8px 8px 0; }}
-    .detail-label {{ font-size:12px; color:#8b929b; margin-bottom:4px; }}
-    .detail-value {{ font-size:15px; color:#24272b; font-weight:700; }}
+    .detail-item {{ width:50%; padding:14px 16px; background:#fafafa; border-top:1px solid #e8e8e8; border-bottom:1px solid #e8e8e8; }}
+    .detail-left {{ border-left:1px solid #e8e8e8; border-radius:8px 0 0 8px; }}
+    .detail-right {{ border-right:1px solid #e8e8e8; border-radius:0 8px 8px 0; }}
+    .detail-label {{ font-size:12px; color:#9aa3ad; margin-bottom:4px; }}
+    .detail-value {{ font-size:15px; color:#36454f; font-weight:700; }}
     .chart-section {{ padding:18px 32px 8px; }}
     .section {{ padding:18px 32px 4px; }}
-    .section-title {{ margin:0 0 10px; font-size:15px; color:#1f2328; font-weight:700; }}
-    .forecast-table {{ width:100%; border-collapse:collapse; border:1px solid #e8e3dc; border-radius:8px; overflow:hidden; }}
-    .forecast-table th {{ background:#f7f5f1; padding:10px 12px; text-align:left; font-size:12px; color:#777f88; font-weight:700; border-bottom:1px solid #e8e3dc; }}
-    .forecast-table td {{ padding:10px 12px; font-size:13px; color:#34383e; border-bottom:1px solid #efebe5; }}
-    .forecast-table tr:last-child td {{ border-bottom:none; }}
-    .td-time {{ color:#6f777f; white-space:nowrap; }}
-    .td-num {{ text-align:right; white-space:nowrap; }}
-    .suggestion {{ margin:22px 32px 26px; padding:16px 18px; background:#f7f5f1; border:1px solid #e4dfd7; border-left:4px solid #6c817d; border-radius:8px; font-size:14px; color:#4c535b; line-height:1.8; }}
-    .footer {{ padding:18px 32px 24px; text-align:center; font-size:12px; color:#9aa0a8; border-top:1px solid #ece7df; }}
+    .section-title {{ margin:0 0 10px; font-size:15px; color:#36454f; font-weight:700; }}
+
+    .suggestion {{ margin:22px 32px 26px; padding:16px 18px; background:#f5f5f5; border:1px solid #d3d3d3; border-left:4px solid #36454f; border-radius:8px; }}
+    .footer {{ padding:18px 32px 24px; text-align:center; font-size:12px; color:#9aa3ad; border-top:1px solid #e8e8e8; }}
     @media only screen and (max-width:680px) {{
         .shell {{ padding:0; }}
         .container {{ width:100%; border-radius:0; border-left:none; border-right:none; }}
@@ -178,49 +243,52 @@ def build_html(data, config):
         <h1 class=title>{city_name}天气日报</h1>
         <div class=date>{today_str}</div>
     </div>
+    {highlights_html}
     <div class=hero>
         <table class=hero-table role=presentation>
             <tr>
                 <td class=hero-icon>{weather_icon}</td>
                 <td>
-                    <div class=temperature>{temp_c}°C</div>
-                    <div class=weather-desc>{weather_desc} · 体感 {feels}°C</div>
+                    <div class=temperature>{temp_c:.0f}°C</div>
+                    <div class=weather-desc>{weather_desc} · 体感 {feels:.0f}°C</div>
                     <div class=pill>每天 {send_hour:02d}:{send_minute:02d} 自动发送</div>
                 </td>
             </tr>
         </table>
     </div>
-    {chart_html}
     <table class=details role=presentation>
         <tr>
-            <td class='detail-item detail-left'><div class=detail-label>最高 / 最低</div><div class=detail-value>{max_temp}°C / {min_temp}°C</div></td>
+            <td class='detail-item detail-left'><div class=detail-label>最高 / 最低</div><div class=detail-value>{daily_today['max_c']:.0f}°C / {daily_today['min_c']:.0f}°C</div></td>
             <td class='detail-item detail-right'><div class=detail-label>湿度</div><div class=detail-value>{humidity}%</div></td>
         </tr>
         <tr>
-            <td class='detail-item detail-left'><div class=detail-label>风向 / 风速</div><div class=detail-value>{wind_cn} · {wind_speed} km/h</div></td>
-            <td class='detail-item detail-right'><div class=detail-label>能见度</div><div class=detail-value>{visibility} km</div></td>
+            <td class='detail-item detail-left'><div class=detail-label>风向 / 风速</div><div class=detail-value>{wind_cn} · {wind_speed:.0f} km/h</div></td>
+            <td class='detail-item detail-right'><div class=detail-label>降雨概率</div><div class=detail-value>{daily_today['precip_prob_max']}%</div></td>
         </tr>
         <tr>
             <td class='detail-item detail-left'><div class=detail-label>紫外线指数</div><div class=detail-value>{uv}</div></td>
-            <td class='detail-item detail-right'><div class=detail-label>日出 / 日落</div><div class=detail-value>{sunrise} / {sunset}</div></td>
+            <td class='detail-item detail-right'><div class=detail-label>能见度</div><div class=detail-value>{visibility} km</div></td>
+        </tr>
+        <tr>
+            <td class='detail-item detail-left'><div class=detail-label>日出 / 日落</div><div class=detail-value>{daily_today['sunrise']} / {daily_today['sunset']}</div></td>
+            <td class='detail-item detail-right'><div class=detail-label> </div><div class=detail-value> </div></td>
         </tr>
     </table>
+    {chart_html}
+    {forecast_chart_html}
     <div class=section>
         <h2 class=section-title>逐小时预报</h2>
-        <table class=forecast-table>
-            <tr><th>时间</th><th>天气</th><th class=td-num>温度</th><th class=td-num>降雨</th></tr>
+        <table style="width:100%;border-collapse:collapse;">
+            <tr><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:left;border-bottom:1px solid #d3d3d3;">时间</th><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:center;border-bottom:1px solid #d3d3d3;">天气</th><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:right;border-bottom:1px solid #d3d3d3;">温度</th><th style="padding:10px 8px;font-size:12px;color:#708090;text-align:right;border-bottom:1px solid #d3d3d3;">降雨</th></tr>
             {hourly_rows}
         </table>
     </div>
     <div class=section>
         <h2 class=section-title>未来几日天气</h2>
-        <table class=forecast-table>
-            <tr><th>日期</th><th>天气</th><th class=td-num>最高</th><th class=td-num>最低</th><th class=td-num>降雨</th></tr>
-            {future_rows}
-        </table>
+        {daily_cards_html}
     </div>
-    <div class=suggestion>{suggestion_text}</div>
-    <div class=footer>数据来源: wttr.in · weather-email</div>
+    {suggestion_html}
+    <div class=footer>数据来源: Open-Meteo · weather-email</div>
 </div>
 </div>
 </body>

@@ -1,125 +1,197 @@
 ﻿# -*- coding: utf-8 -*-
-"""天气数据获取模块 - 从 wttr.in 获取天气 JSON"""
+"""天气数据获取模块 - Open-Meteo (Geocoding + Forecast API)"""
 
 import logging
+import re
+from datetime import datetime
+
 import requests
 
 log = logging.getLogger(__name__)
 
-# ── 天气图标映射 ──────────────────────────────────────────
-WEATHER_ICONS = {
-    "113": "☀️", "116": "🌤️", "119": "☁️", "122": "🌌️", "143": "🌗️",
-    "176": "🌦️", "179": "🌐️", "182": "🌫️", "185": "🌫️", "200": "⛈️",
-    "227": "🌙️", "230": "❄️", "248": "🌗️", "260": "🌗️", "263": "🌦️",
-    "266": "🌫️", "281": "🌫️", "284": "🌫️", "293": "🌦️", "296": "🌫️",
-    "299": "🌫️", "302": "🌫️", "305": "🌫️", "308": "🌫️", "311": "🌐️",
-    "314": "🌐️", "317": "🌐️", "320": "🌐️", "323": "❄️", "326": "❄️",
-    "329": "❄️", "332": "🌗️", "335": "🌐️", "338": "🌐️", "350": "🌐️",
-    "353": "🌦️", "356": "🌫️", "359": "🌫️", "362": "🌫️", "365": "🌫️",
-    "368": "🌐️", "371": "🌐️", "374": "🌐️", "377": "🌐️", "386": "⛈️",
-    "389": "⛈️", "392": "⛈️", "395": "🌐️",
+GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+
+# ── WMO 天气码 → 中文描述 ──────────────────────────────────
+WMO_CODES_CN = {
+    0: "晴朗", 1: "晴朗", 2: "多云", 3: "阴天",
+    45: "大雾", 48: "冻雾",
+    51: "小毛毛雨", 53: "毛毛雨", 55: "大毛毛雨",
+    56: "小冻雨", 57: "大冻雨",
+    61: "小雨", 63: "中雨", 65: "大雨",
+    66: "小冻雨", 67: "大冻雨",
+    71: "小雪", 73: "中雪", 75: "大雪",
+    77: "雪粒",
+    80: "小阵雨", 81: "中阵雨", 82: "大阵雨",
+    85: "小阵雪", 86: "大阵雪",
+    95: "雷暴", 96: "雷暴伴冰雹", 99: "雷暴伴大冰雹",
 }
 
-WIND_CN = {
-    "N": "北", "NNE": "东北偏北", "NE": "东北", "ENE": "东北偏东",
-    "E": "东", "ESE": "东南偏东", "SE": "东南", "SSE": "东南偏南",
-    "S": "南", "SSW": "西南偏南", "SW": "西南", "WSW": "西南偏西",
-    "W": "西", "WNW": "西北偏西", "NW": "西北", "NNW": "西北偏北",
+WMO_ICONS = {
+    0: "☀️", 1: "🌤️", 2: "🌤️", 3: "☁️",
+    45: "🌫️", 48: "🌫️",
+    51: "🌦️", 53: "🌦️", 55: "🌦️",
+    56: "🌧️", 57: "🌧️",
+    61: "🌦️", 63: "🌧️", 65: "🌧️",
+    66: "🌧️", 67: "🌧️",
+    71: "❄️", 73: "❄️", 75: "❄️",
+    77: "❄️",
+    80: "🌦️", 81: "🌧️", 82: "🌧️",
+    85: "❄️", 86: "❄️",
+    95: "⛈️", 96: "⛈️", 99: "⛈️",
 }
 
 
-def fetch_weather(city):
-    """从 wttr.in 获取指定城市天气 JSON"""
-    url = f"https://wttr.in/{city}?format=j1&lang=zh"
-    log.info("Fetching weather for: %s", city)
-    resp = requests.get(url, timeout=30)
+def _is_coordinates(text):
+    """检测输入是否为坐标格式 (如 '30.07,118.57')"""
+    return bool(re.match(r'^-?\d+\.?\d*,\s*-?\d+\.?\d*$', text.strip()))
+
+
+def geocode_city(city_name):
+    """将城市名解析为坐标，返回 (lat, lon, geocoded_name, admin)
+
+    如果 city_name 是坐标格式则直接解析。
+    """
+    text = city_name.strip()
+    if _is_coordinates(text):
+        parts = [p.strip() for p in text.split(",")]
+        lat, lon = float(parts[0]), float(parts[1])
+        log.info("Using direct coordinates: %s, %s", lat, lon)
+        return lat, lon, text, ""
+
+    params = {"name": text, "count": 5, "language": "zh", "format": "json"}
+    log.info("Geocoding: %s", text)
+    resp = requests.get(GEOCODING_URL, params=params, timeout=15)
     resp.raise_for_status()
     data = resp.json()
-    return data
+    results = data.get("results", [])
+    if not results:
+        raise ValueError(f"未找到城市：{text}，请尝试使用坐标（如 30.07,118.57）")
+
+    best = results[0]
+    lat = best["latitude"]
+    lon = best["longitude"]
+    name = best.get("name", text)
+    admin = best.get("admin1", "")
+    log.info("Geocoded %s -> %s, %s (%.4f, %.4f)", text, name, admin, lat, lon)
+    return lat, lon, name, admin
 
 
+def weather_code_to_cn(code):
+    """WMO 天气码转中文"""
+    return WMO_CODES_CN.get(int(code), "未知")
 
-# ── 天气描述中英对照 (wttr.in JSON API 始终返回英文，此处做转换) ──
-WEATHER_DESC_CN = {
-    "Sunny": "晴朗",
-    "Clear": "晴朗",
-    "Partly Cloudy": "多云",
-    "Partly cloudy": "多云",
-    "Cloudy": "阴天",
-    "Overcast": "阴天",
-    "Mist": "薄雾",
-    "Fog": "大雾",
-    "Freezing fog": "冻雾",
-    "Patchy rain possible": "局部阵雨",
-    "Patchy rain nearby": "局部阵雨",
-    "Patchy light rain": "局部小雨",
-    "Light rain": "小雨",
-    "Moderate rain": "中雨",
-    "Moderate rain at times": "间歇中雨",
-    "Heavy rain": "大雨",
-    "Heavy rain at times": "间歇大雨",
-    "Light freezing rain": "小冻雨",
-    "Moderate or heavy freezing rain": "中到大冻雨",
-    "Light drizzle": "小毛毛雨",
-    "Patchy light drizzle": "局部毛毛雨",
-    "Light rain shower": "小阵雨",
-    "Moderate or heavy rain shower": "中到大阵雨",
-    "Torrential rain shower": "暴雨",
-    "Light sleet": "小雨夹雪",
-    "Moderate or heavy sleet": "中到大雨夹雪",
-    "Light sleet showers": "小阵雨夹雪",
-    "Moderate or heavy sleet showers": "中到大阵雨夹雪",
-    "Light snow": "小雪",
-    "Patchy light snow": "局部小雪",
-    "Moderate snow": "中雪",
-    "Patchy moderate snow": "局部中雪",
-    "Heavy snow": "大雪",
-    "Patchy heavy snow": "局部大雪",
-    "Light snow showers": "小阵雪",
-    "Moderate or heavy snow showers": "中到大阵雪",
-    "Blowing snow": "吹雪",
-    "Blizzard": "暴风雪",
-    "Ice pellets": "冰粒",
-    "Light showers of ice pellets": "小阵冰粒",
-    "Moderate or heavy showers of ice pellets": "中到大阵冰粒",
-    "Thundery outbreaks possible": "可能有雷暴",
-    "Thundery outbreaks nearby": "附近有雷暴",
-    "Patchy light rain with thunder": "局部小雷雨",
-    "Moderate or heavy rain with thunder": "中到大雷雨",
-    "Patchy light snow with thunder": "局部小雷雪",
-    "Moderate or heavy snow with thunder": "中到大雷雪",
-    "Smoky haze": "灰霾",
-}
 
-def translate_desc(desc):
-    """将英文天气描述转为中文"""
-    desc = desc.strip()
-    if desc in WEATHER_DESC_CN:
-        return WEATHER_DESC_CN[desc]
-    desc_lower = desc.lower()
-    for key, value in WEATHER_DESC_CN.items():
-        if key.lower() == desc_lower:
-            return value
-    return desc
+def weather_code_to_icon(code):
+    """WMO 天气码转 emoji"""
+    return WMO_ICONS.get(int(code), "🌅")
 
-def build_suggestion(temp_c, weather_code):
-    """根据温度和天气码生成生活建议"""
+
+def deg_to_wind_dir(deg):
+    """角度转中文风向"""
+    dirs = ["北", "东北偏北", "东北", "东北偏东",
+            "东", "东南偏东", "东南", "东南偏南",
+            "南", "西南偏南", "西南", "西南偏西",
+            "西", "西北偏西", "西北", "西北偏北"]
+    idx = round(int(deg) / 22.5) % 16
+    return dirs[idx]
+
+
+def fetch_weather(lat, lon, forecast_days=7):
+    """从 Open-Meteo 获取天气数据，返回统一 dict"""
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,uv_index,visibility",
+        "hourly": "temperature_2m,precipitation_probability,weather_code",
+        "daily": "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset,uv_index_max",
+        "forecast_days": forecast_days,
+        "timezone": "Asia/Shanghai",
+    }
+    log.info("Fetching weather for (%.4f, %.4f)", lat, lon)
+    resp = requests.get(FORECAST_URL, params=params, timeout=30)
+    resp.raise_for_status()
+    raw = resp.json()
+
+    cur = raw["current"]
+    today = raw["daily"]["time"][0]
+
+    # 解析 current
+    current = {
+        "temp_c": cur["temperature_2m"],
+        "feels_like_c": cur["apparent_temperature"],
+        "humidity": cur["relative_humidity_2m"],
+        "weather_code": int(cur["weather_code"]),
+        "wind_speed_kmh": cur["wind_speed_10m"],
+        "wind_dir_degree": cur["wind_direction_10m"],
+        "wind_dir_text": deg_to_wind_dir(cur["wind_direction_10m"]),
+        "uv_index": cur["uv_index"],
+        "visibility_km": round(cur["visibility"] / 1000, 1) if cur.get("visibility") else 0,
+    }
+
+    # 解析 hourly (仅今天)
+    hourly = []
+    for i, t in enumerate(raw["hourly"]["time"]):
+        if not t.startswith(today):
+            continue
+        hourly.append({
+            "time": t.split("T")[1][:5],
+            "temp_c": raw["hourly"]["temperature_2m"][i],
+            "weather_code": int(raw["hourly"]["weather_code"][i]),
+            "precip_prob": raw["hourly"]["precipitation_probability"][i],
+        })
+
+    # 解析 daily
+    weekdays_cn = {0: "周一", 1: "周二", 2: "周三", 3: "周四", 4: "周五", 5: "周六", 6: "周日"}
+    daily = []
+    for i, d in enumerate(raw["daily"]["time"]):
+        dt = datetime.strptime(d, "%Y-%m-%d")
+        wd = weekdays_cn[dt.weekday()]
+        sunrise = raw["daily"]["sunrise"][i].split("T")[1][:5] if "T" in raw["daily"]["sunrise"][i] else raw["daily"]["sunrise"][i]
+        sunset = raw["daily"]["sunset"][i].split("T")[1][:5] if "T" in raw["daily"]["sunset"][i] else raw["daily"]["sunset"][i]
+        daily.append({
+            "date": d,
+            "date_label": f"{dt.month}月{dt.day}日 {wd}",
+            "max_c": raw["daily"]["temperature_2m_max"][i],
+            "min_c": raw["daily"]["temperature_2m_min"][i],
+            "weather_code": int(raw["daily"]["weather_code"][i]),
+            "precip_prob_max": raw["daily"]["precipitation_probability_max"][i],
+            "sunrise": sunrise,
+            "sunset": sunset,
+            "uv_max": raw["daily"]["uv_index_max"][i],
+        })
+
+    return {
+        "current": current,
+        "hourly": hourly,
+        "daily": daily,
+    }
+
+
+def build_suggestion(temp_c, weather_code, uv_index=None):
+    """根据温度和天气码生成生活建议，返回列表"""
     temp = int(temp_c)
-    lines = []
-    if temp >= 35:
-        lines.append("🔥 高温预警！注意防暑降温，多喝水，避免长时间户外活动。")
-    elif temp >= 30:
-        lines.append("☀️ 天气较热，建议穿轻薄衣物，注意防晒。")
-    elif temp >= 20:
-        lines.append("😉 温度舒适，适合户外活动。")
-    elif temp >= 10:
-        lines.append("🍅 天气凉爽，建议穿薄外套。")
-    elif temp >= 0:
-        lines.append("❄️ 天气寒冷，注意保暖。")
-    else:
-        lines.append("🧊 天气严寒，请穿厚外套，注意防冻。")
+    suggestions = []
 
-    wc = str(weather_code)
-    if wc in ("176","263","266","293","296","299","302","305","308","353","356","359"):
-        lines.append("🌫️ 今天有雨，出门请带伞！")
-    return " ".join(lines)
+    if temp >= 35:
+        suggestions.append({"icon": "🔥", "text": "高温预警！注意防暑降温，多喝水，避免长时间户外活动。"})
+    elif temp >= 30:
+        suggestions.append({"icon": "☀️", "text": "天气较热，建议穿轻薄衣物，注意防晒。"})
+    elif temp >= 20:
+        suggestions.append({"icon": "😉", "text": "温度舒适，适合户外活动。"})
+    elif temp >= 10:
+        suggestions.append({"icon": "🍁", "text": "天气凉爽，建议穿薄外套。"})
+    elif temp >= 0:
+        suggestions.append({"icon": "❄️", "text": "天气寒冷，注意保暖。"})
+    else:
+        suggestions.append({"icon": "🧊", "text": "天气严寒，请穿厚外套，注意防冻。"})
+
+    wc = int(weather_code)
+    rainy_codes = {51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99}
+    if wc in rainy_codes:
+        suggestions.append({"icon": "🌂", "text": "今天有雨，出门请带伞！"})
+
+    if uv_index is not None and float(uv_index) >= 5:
+        suggestions.append({"icon": "🧴", "text": "紫外线较强，建议涂抹防晒霜。"})
+
+    return suggestions

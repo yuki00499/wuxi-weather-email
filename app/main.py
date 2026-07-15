@@ -19,7 +19,12 @@ from app.models import (
     list_tasks,
     update_task,
 )
-from app.weather import WEATHER_ICONS, fetch_weather
+from app.weather import (
+    geocode_city,
+    fetch_weather,
+    weather_code_to_cn,
+    weather_code_to_icon,
+)
 
 TZ = pytz.timezone("Asia/Hong_Kong")
 
@@ -51,19 +56,20 @@ def send_weather_job(task_id):
 
     log.info("Start weather task %s for %s", task_name, city_name)
     try:
-        data = fetch_weather(city)
-        current = data["current_condition"][0]
-        weather_icon = WEATHER_ICONS.get(current["weatherCode"], "")
-        weather_desc = current["weatherDesc"][0]["value"]
-        temp_c = current["temp_C"]
+        lat, lon, _, _ = geocode_city(city)
+        data = fetch_weather(lat, lon, forecast_days=7)
+        cur = data["current"]
+        weather_icon = weather_code_to_icon(cur["weather_code"])
+        weather_desc = weather_code_to_cn(cur["weather_code"])
+        temp_c = cur["temp_c"]
 
         html = build_html(data, task)
         send_email(
             task,
             html,
-            subject_extra=f"· {weather_icon} {weather_desc} {temp_c}°C",
+            subject_extra=f"· {weather_icon} {weather_desc} {temp_c:.0f}°C",
         )
-        detail = f"{weather_desc} {temp_c}°C"
+        detail = f"{weather_desc} {temp_c:.0f}°C"
         log.info("Weather task sent successfully: %s - %s", task_name, detail)
         return True, detail
     except Exception as exc:

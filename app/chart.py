@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""气温图表生成模块 - 使用 matplotlib 生成折线图 + 多日趋势柱状图"""
+"""气温图表生成模块 - matplotlib 折线图"""
 
 import base64
 import io
@@ -7,26 +7,19 @@ import logging
 from datetime import datetime
 
 import matplotlib
-matplotlib.use("Agg")  # 非交互后端，无需 GUI
+matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import matplotlib.font_manager as fm
-import matplotlib.ticker as mticker
-import numpy as np
 
 log = logging.getLogger(__name__)
 
-# ── 中文字体配置 ──────────────────────────────────────────
 _FONT_CANDIDATES = [
-    "Noto Sans CJK SC",
-    "Noto Sans SC",
-    "WenQuanYi Micro Hei",
-    "SimHei",
-    "Microsoft YaHei",
+    "Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Micro Hei",
+    "SimHei", "Microsoft YaHei",
 ]
 
 def _setup_chinese_font():
-    """配置 matplotlib 中文字体"""
     available = {f.name for f in fm.fontManager.ttflist}
     for font_name in _FONT_CANDIDATES:
         if font_name in available:
@@ -34,7 +27,6 @@ def _setup_chinese_font():
             matplotlib.rcParams["axes.unicode_minus"] = False
             log.info("Using font: %s", font_name)
             return font_name
-    # fallback
     matplotlib.rcParams["font.sans-serif"] = ["DejaVu Sans"]
     matplotlib.rcParams["axes.unicode_minus"] = False
     log.warning("No Chinese font found, charts may show tofu boxes")
@@ -42,191 +34,198 @@ def _setup_chinese_font():
 
 _FONT_NAME = _setup_chinese_font()
 
-WEEKDAY_CN = {
-    "Monday": "周一", "Tuesday": "周二", "Wednesday": "周三",
-    "Thursday": "周四", "Friday": "周五", "Saturday": "周六", "Sunday": "周日",
-}
-
-# 图表配色 — 与新版邮件的克制浅色主题协调
-COLOR_LINE = "#2f5f5b"          # 今日趋势
-COLOR_FILL = "#2f5f5b22"        # 趋势下方半透明填充
-COLOR_MAX = "#c96f5d"           # 最高温
-COLOR_MIN = "#4e7874"           # 最低温
-COLOR_GRID = "#e8e3dc"
-COLOR_BG = "#f7f5f1"
+# 配色
+COLOR_LINE = "#36454f"
+COLOR_FILL = "#36454f22"
+COLOR_MAX_DOT = "#c96f5d"
+COLOR_MIN_DOT = "#708090"
+COLOR_NOW_DOT = "#36454f"
+COLOR_BG = "#fafafa"
+COLOR_AXIS = "#d3d3d3"
+COLOR_LABEL = "#9aa3ad"
 
 
-def format_date_label(date_str):
-    """将 '2026-06-09' 转为 '6月9日 周二'"""
-    try:
-        dt = datetime.strptime(date_str, "%Y-%m-%d")
-        wd = WEEKDAY_CN.get(dt.strftime("%A"), dt.strftime("%A"))
-        return f"{dt.month}月{dt.day}日 {wd}"
-    except (ValueError, TypeError):
-        return date_str
-
-
-def build_temperature_chart(data):
-    """
-    生成气温趋势图表（PNG base64）
-
-    参数:
-        data: wttr.in JSON (format=j1) 完整响应
-
-    返回:
-        base64 编码的 PNG 图片字符串；数据不足时返回 None
-    """
-    weather_days = data.get("weather", [])
-    if not weather_days:
-        log.warning("No weather data available for chart")
-        return None
-
-    # ── 解析今日逐小时数据 ──
-    today = weather_days[0]
-    hourly = today.get("hourly", [])
+def _build_hourly_chart(hourly):
+    """生成逐时折线图（极简风格）"""
     hours = []
     temps = []
     for h in hourly:
         try:
-            hour_val = int(h.get("time", 0)) // 100
-            temp_val = float(h.get("tempC", 0))
-            hours.append(hour_val)
-            temps.append(temp_val)
-        except (ValueError, TypeError):
+            hv = int(h["time"].split(":")[0])
+            tv = float(h["temp_c"])
+            hours.append(hv)
+            temps.append(tv)
+        except (ValueError, TypeError, KeyError):
             continue
-
-    # ── 解析多日最高/最低 ──
-    day_labels = []
-    max_temps = []
-    min_temps = []
-    for day in weather_days:
-        try:
-            label = format_date_label(day.get("date", ""))
-            mx = float(day.get("maxtempC", 0))
-            mn = float(day.get("mintempC", 0))
-            day_labels.append(label)
-            max_temps.append(mx)
-            min_temps.append(mn)
-        except (ValueError, TypeError):
-            continue
-
-    has_hourly = len(hours) >= 2
-    has_multi_day = len(day_labels) >= 2
-
-    if not has_hourly and not has_multi_day:
-        log.warning("Not enough data for chart")
+    if len(hours) < 2:
         return None
 
-    # ── 创建图表 ──
-    nrows = 0
-    row_idx = 0
-    if has_hourly:
-        nrows += 1
-    if has_multi_day:
-        nrows += 1
+    now_hour = datetime.now().hour
+    max_idx = temps.index(max(temps))
+    min_idx = temps.index(min(temps))
 
-    fig, axes = plt.subplots(
-        nrows=nrows, ncols=1,
-        figsize=(7, 2.8 * nrows),
-        dpi=100,
-        facecolor=COLOR_BG,
-    )
-    if nrows == 1:
-        axes = [axes]
+    fig, ax = plt.subplots(figsize=(7, 2.4), dpi=120, facecolor=COLOR_BG)
 
-    if has_hourly:
-        ax = axes[row_idx]
-        row_idx += 1
+    # 渐变填充
+    ax.fill_between(hours, temps, alpha=0.12, color=COLOR_FILL)
 
-        ax.fill_between(hours, temps, alpha=0.15, color=COLOR_FILL)
-        ax.plot(hours, temps, color=COLOR_LINE, linewidth=2.5, marker="o",
-                markersize=8, markerfacecolor="white", markeredgewidth=2,
-                markeredgecolor=COLOR_LINE, zorder=5)
+    # 主线
+    ax.plot(hours, temps, color=COLOR_LINE, linewidth=1.8, zorder=3,
+            solid_joinstyle="round", solid_capstyle="round")
 
-        for h, t in zip(hours, temps):
-            ax.annotate(
-                f"{t:.0f}°", (h, t),
-                textcoords="offset points", xytext=(0, 14),
-                fontsize=9, ha="center", color="#34383e",
-                fontweight="bold",
-            )
+    # 小空心圆
+    ax.plot(hours, temps, "o", markersize=4.5, markerfacecolor="white",
+            markeredgecolor=COLOR_LINE, markeredgewidth=1.2, zorder=4)
 
-        ax.set_title("今日逐小时气温变化", fontsize=13, fontweight="bold",
-                     color="#1f2328", pad=10)
-        ax.set_ylabel("温度 (°C)", fontsize=9, color="#747b84")
-        ax.set_ylim(min(temps) - 3, max(temps) + 3)
-        ax.set_xticks(hours)
-        ax.set_xticklabels([f"{h:02d}:00" for h in hours], fontsize=8, color="#747b84")
-        ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%d°"))
-        ax.tick_params(axis="y", labelsize=8, colors="#747b84")
-        ax.set_xlim(hours[0] - 0.8, hours[-1] + 0.8)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        ax.spines["left"].set_color(COLOR_GRID)
-        ax.spines["bottom"].set_color(COLOR_GRID)
-        ax.grid(axis="y", color=COLOR_GRID, linewidth=0.6, alpha=0.8)
-        ax.set_facecolor("white")
-
-    if has_multi_day:
-        ax = axes[row_idx]
-
-        x = np.arange(len(day_labels))
-
-        # 最高温折线
-        ax.plot(x, max_temps, color=COLOR_MAX, linewidth=2.5, marker="o",
-                markersize=8, markerfacecolor="white", markeredgewidth=2,
-                markeredgecolor=COLOR_MAX, label="最高温", zorder=5)
-        # 最低温折线
-        ax.plot(x, min_temps, color=COLOR_MIN, linewidth=2.5, marker="o",
-                markersize=8, markerfacecolor="white", markeredgewidth=2,
-                markeredgecolor=COLOR_MIN, label="最低温", zorder=4)
-
-        # 最高温数据标签（上方）
-        for xi, t in zip(x, max_temps):
-            ax.annotate(
-                f"{t:.0f}°", (xi, t),
+    # 最高温标注
+    ax.plot(hours[max_idx], temps[max_idx], "o", markersize=6,
+            markerfacecolor=COLOR_MAX_DOT, markeredgecolor=COLOR_MAX_DOT,
+            markeredgewidth=0, zorder=5)
+    ax.annotate(f"{temps[max_idx]:.0f}°", (hours[max_idx], temps[max_idx]),
                 textcoords="offset points", xytext=(0, 12),
-                fontsize=8, ha="center", color=COLOR_MAX,
-                fontweight="bold",
-            )
-        # 最低温数据标签（下方）
-        for xi, t in zip(x, min_temps):
-            ax.annotate(
-                f"{t:.0f}°", (xi, t),
-                textcoords="offset points", xytext=(0, -16),
-                fontsize=8, ha="center", color=COLOR_MIN,
-                fontweight="bold",
-            )
+                fontsize=8, ha="center", color=COLOR_MAX_DOT, fontweight="bold")
 
-        ax.set_title("未来几日气温趋势", fontsize=13, fontweight="bold",
-                     color="#1f2328", pad=10)
-        ax.set_ylabel("温度 (°C)", fontsize=9, color="#747b84")
-        ax.set_xticks(x)
-        ax.set_xticklabels(day_labels, fontsize=8, color="#5d646d")
-        ax.legend(loc="upper right", fontsize=8, framealpha=0.9,
-                  edgecolor=COLOR_GRID)
+    # 最低温标注
+    ax.plot(hours[min_idx], temps[min_idx], "o", markersize=6,
+            markerfacecolor=COLOR_MIN_DOT, markeredgecolor=COLOR_MIN_DOT,
+            markeredgewidth=0, zorder=5)
+    ax.annotate(f"{temps[min_idx]:.0f}°", (hours[min_idx], temps[min_idx]),
+                textcoords="offset points", xytext=(0, 12),
+                fontsize=8, ha="center", color=COLOR_MIN_DOT, fontweight="bold")
 
-        all_temps = max_temps + min_temps
-        y_pad = 4 if all_temps else 5
-        ax.set_ylim(min(all_temps) - y_pad, max(all_temps) + y_pad)
-        ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%d°"))
-        ax.tick_params(axis="y", labelsize=8, colors="#747b84")
-        ax.set_xlim(x[0] - 0.5, x[-1] + 0.5)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        ax.spines["left"].set_color(COLOR_GRID)
-        ax.spines["bottom"].set_color(COLOR_GRID)
-        ax.grid(axis="y", color=COLOR_GRID, linewidth=0.6, alpha=0.8)
-        ax.set_facecolor("white")
+    # 当前时间高亮
+    closest = min(range(len(hours)), key=lambda i: abs(hours[i] - now_hour))
+    ax.plot(hours[closest], temps[closest], "o", markersize=8,
+            markerfacecolor=COLOR_NOW_DOT, markeredgecolor="white",
+            markeredgewidth=2, zorder=6)
+    ax.annotate("现在", (hours[closest], temps[closest]),
+                textcoords="offset points", xytext=(0, -18),
+                fontsize=7.5, ha="center", color=COLOR_NOW_DOT, fontweight="bold")
+
+    # 时间标签精简
+    tick_labels = {0, 4, 8, 12, 16, 20}
+    visible_ticks = [h for h in hours if h in tick_labels]
+    if not visible_ticks:
+        step = max(1, len(hours) // 6)
+        visible_ticks = hours[::step]
+    ax.set_xticks(visible_ticks)
+    ax.set_xticklabels([f"{h:02d}:00" for h in visible_ticks],
+                       fontsize=7.5, color=COLOR_LABEL)
+    ax.tick_params(axis="x", length=0)
+
+    # 隐藏 Y 轴
+    ax.yaxis.set_visible(False)
+
+    # 极淡水平参考线
+    y_vals = [min(temps), max(temps)]
+    y_pad = 3
+    ax.set_ylim(min(temps) - y_pad, max(temps) + y_pad)
+    for y in y_vals:
+        ax.axhline(y=y, color=COLOR_AXIS, linewidth=0.4, alpha=0.5)
+
+    # 骨架
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_visible(False)
+    ax.spines["bottom"].set_color(COLOR_AXIS)
+    ax.spines["bottom"].set_linewidth(0.5)
+    ax.set_xlim(hours[0] - 0.5, hours[-1] + 0.5)
+    ax.set_facecolor("white")
+
+    plt.tight_layout(pad=1.5)
+    return _fig_to_b64(fig)
 
 
-    plt.tight_layout(pad=2.0)
+def _build_forecast_chart(daily_list):
+    """生成多日气温趋势图（极简风格）"""
+    if len(daily_list) < 2:
+        return None
 
-    # ── 输出为 base64 ──
+    labels = []
+    highs = []
+    lows = []
+    for d in daily_list:
+        try:
+            labels.append(d["date_label"])
+            highs.append(float(d["max_c"]))
+            lows.append(float(d["min_c"]))
+        except (ValueError, TypeError, KeyError):
+            continue
+    if len(labels) < 2:
+        return None
+
+    x = range(len(labels))
+    all_temps = highs + lows
+    y_pad = (max(all_temps) - min(all_temps)) * 0.15 + 2
+
+    fig, ax = plt.subplots(figsize=(7, 2.4), dpi=120, facecolor=COLOR_BG)
+
+    # 中间填充：最高温到最低温之间
+    ax.fill_between(x, highs, lows, alpha=0.08, color=COLOR_LINE)
+
+    # 最高温线
+    ax.plot(x, highs, color=COLOR_MAX_DOT, linewidth=1.8, zorder=4,
+            solid_joinstyle="round", solid_capstyle="round")
+    ax.plot(x, highs, "o", markersize=4.5, markerfacecolor="white",
+            markeredgecolor=COLOR_MAX_DOT, markeredgewidth=1.2, zorder=5)
+
+    # 最低温线
+    ax.plot(x, lows, color=COLOR_MIN_DOT, linewidth=1.8, zorder=3,
+            solid_joinstyle="round", solid_capstyle="round")
+    ax.plot(x, lows, "o", markersize=4.5, markerfacecolor="white",
+            markeredgecolor=COLOR_MIN_DOT, markeredgewidth=1.2, zorder=4)
+
+    # 首尾标注
+    for xi, val, color, label_text in [
+        (0, highs[0], COLOR_MAX_DOT, f"{highs[0]:.0f}°"),
+        (len(labels)-1, highs[-1], COLOR_MAX_DOT, f"{highs[-1]:.0f}°"),
+        (0, lows[0], COLOR_MIN_DOT, f"{lows[0]:.0f}°"),
+        (len(labels)-1, lows[-1], COLOR_MIN_DOT, f"{lows[-1]:.0f}°"),
+    ]:
+        offset = 12 if val >= (max(highs)+min(lows))/2 else -16
+        ax.annotate(label_text, (xi, val),
+                    textcoords="offset points", xytext=(0, offset),
+                    fontsize=7.5, ha="center", color=color, fontweight="bold")
+
+    # 日期标签
+    ax.set_xticks(list(x))
+    ax.set_xticklabels(labels, fontsize=7.5, color=COLOR_LABEL)
+    ax.tick_params(axis="x", length=0)
+
+    # 隐藏 Y 轴
+    ax.yaxis.set_visible(False)
+
+    # 骨架
+    ax.set_ylim(min(lows) - y_pad, max(highs) + y_pad)
+    ax.set_xlim(-0.3, len(labels) - 0.7)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_visible(False)
+    ax.spines["bottom"].set_color(COLOR_AXIS)
+    ax.spines["bottom"].set_linewidth(0.5)
+    ax.set_facecolor("white")
+
+    plt.tight_layout(pad=1.5)
+    return _fig_to_b64(fig)
+
+
+def _fig_to_b64(fig):
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=100, bbox_inches="tight",
-                facecolor=fig.get_facecolor(), edgecolor="none")
+    fig.savefig(buf, format="png", dpi=120, bbox_inches="tight",
+                facecolor=fig.get_facecolor(), edgecolor="none",
+                transparent=False)
     plt.close(fig)
     buf.seek(0)
-    img_base64 = base64.b64encode(buf.read()).decode("utf-8")
-    return img_base64
+    return base64.b64encode(buf.read()).decode("utf-8")
+
+
+def build_temperature_chart(data):
+    """生成今日逐时气温折线图"""
+    hourly = data.get("hourly", [])
+    return _build_hourly_chart(hourly)
+
+
+def build_forecast_chart(data):
+    """生成多日气温趋势折线图"""
+    daily_list = data.get("daily", [])
+    return _build_forecast_chart(daily_list)

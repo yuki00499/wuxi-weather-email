@@ -1,6 +1,6 @@
 # weather-email
 
-一个用 Python + Flask 编写的天气邮件日报工具。应用会定时从 wttr.in 获取指定城市的天气数据，生成中文 HTML 天气日报，并通过 SMTP 邮箱发送。项目内置 Web UI，可在浏览器中管理多个发送任务，也支持手动立即发送。
+一个用 Python + Flask 编写的天气邮件日报工具。应用会定时从 Open-Meteo 获取指定城市的天气数据，生成中文 HTML 天气日报，并通过 SMTP 邮箱发送。项目内置 Web UI，可在浏览器中管理多个发送任务，也支持手动立即发送。
 
 ## 功能特性
 
@@ -9,8 +9,9 @@
 - 每天按设定时间自动发送天气日报
 - 支持手动立即发送
 - 天气内容包含当前天气、体感温度、湿度、风向风速、能见度、紫外线、日出日落
-- 邮件内包含逐小时预报、未来几日预报和气温趋势图
-- wttr.in 英文天气描述自动转换为中文
+- 邮件内包含逐小时预报、未来 7 日预报和气温趋势折线图
+- Open-Meteo 天气数据，WMO 码映射为中文天气描述
+- 支持中文城市名和直接坐标输入（如 `30.07,118.57`），小地点也能精确查询
 - SMTP 支持 SSL 和 STARTTLS，适配 QQ 邮箱等常见邮箱服务
 - SQLite 持久化配置，Docker volume 保存数据
 
@@ -56,7 +57,7 @@ http://服务器IP:8081
 进入 Web UI 后点击「新建任务」，填写：
 
 - 城市显示名称，例如 `无锡`
-- 城市代码，例如 `Wuxi`
+- 城市代码，例如 `Wuxi`（支持中文名、英文名，小地点可直接用坐标如 `30.07,118.57`）
 - SMTP 服务器和端口
 - SMTP 用户名、密码或授权码
 - 发件人和收件人
@@ -146,32 +147,35 @@ docker compose down -v
 ├── docker-compose.yml
 ├── requirements.txt
 ├── README.md
+├── run.py                    # 开发启动脚本
 ├── app/
 │   ├── main.py              # Flask 路由和 APScheduler 定时任务
 │   ├── models.py            # SQLite 配置和任务存储
-│   ├── weather.py           # wttr.in 天气获取、中文翻译、生活建议
-│   ├── email_service.py     # HTML 邮件生成和 SMTP 发送
-│   ├── chart.py             # 气温趋势图生成
+│   ├── weather.py           # Open-Meteo 天气获取、地理编码、中文映射、生活建议
+│   ├── email_service.py     # HTML 邮件模板和 SMTP 发送
+│   ├── chart.py             # 逐时/多日气温趋势折线图
 │   ├── templates/           # Web UI 模板
 │   └── static/              # Web UI 样式
-├── send-weather-email.py    # 旧版独立脚本
-└── trigger.py               # 旧版手动触发脚本
+├── send-weather-email.py    # 旧版独立脚本（未使用）
+└── trigger.py               # 旧版手动触发脚本（未使用）
 ```
 
 ## 数据来源说明
 
-天气数据来自：
+天气数据来自 [Open-Meteo](https://open-meteo.com/)：
 
-```text
-https://wttr.in/{city}?format=j1&lang=zh
-```
+- **Geocoding API**: 城市名解析为坐标，支持中文/英文及小地点
+- **Forecast API**: 最多 16 天预报，支持 CMA 中国气象局模型
+- **免费使用**: 无需 API Key，非商业用途 10,000 次/天
 
-wttr.in 的 JSON API 天气描述通常仍返回英文，项目会在 `app/weather.py` 中通过映射表转换为中文。
+数据通过 WMO 天气代码映射为中文描述，详见 `app/weather.py`。
 
 ## 注意事项
 
 - 容器默认时区为 `Asia/Hong_Kong`
 - 发送时间按 `Asia/Hong_Kong` 时区计算
 - SMTP 授权码请妥善保存，不要提交真实密码到 Git 仓库
+- Open-Meteo 非商业用途免费额度为 10,000 次/天，个人使用绰绰有余
+- 无法通过城市名查询的小地点，可在城市代码处直接填入坐标（如 `30.07,118.57`）
 - 如果 GitHub 页面没有显示详细说明，请确认根目录存在 `README.md`，并且修改后已经提交并推送到 GitHub
 

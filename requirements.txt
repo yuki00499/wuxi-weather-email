@@ -3,3 +3,5 @@ pytz>=2023.3
 flask>=3.0
 apscheduler>=3.10
 matplotlib>=3.8
+cryptography>=41.0
+pytest>=8.0

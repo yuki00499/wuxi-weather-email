@@ -82,4 +82,37 @@
     </div>
     {% endif %}
 </section>
+
+<section class="panel">
+    <div class="panel-header">
+        <div>
+            <h2>发送记录</h2>
+            <p>最近 10 次邮件发送结果。</p>
+        </div>
+    </div>
+    {% if logs %}
+    <div class="task-table">
+        <div class="task-row task-head">
+            <div>时间</div>
+            <div>状态</div>
+            <div>内容</div>
+        </div>
+        {% for log in logs %}
+        <div class="task-row">
+            <div class="task-time"><span>{{ log.created_at }}</span></div>
+            <div>
+                {% if log.status == 'success' %}
+                <span class="status status-on">成功</span>
+                {% else %}
+                <span class="status status-off">失败</span>
+                {% endif %}
+            </div>
+            <div>{{ log.weather_summary or log.error_message or '-' }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state"><p>暂无发送记录。</p></div>
+    {% endif %}
+</section>
 {% endblock %}

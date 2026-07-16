@@ -2,6 +2,7 @@
 """weather-email Web UI and multi-task scheduler."""
 
 import logging
+import os
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -9,6 +10,7 @@ from flask import Flask, flash, redirect, render_template, request, url_for
 import pytz
 
 from app.email_service import build_html, send_email
+from app.logging_config import setup_logging as _setup_logging
 from app.models import (
     TASK_DEFAULTS,
     create_task,
@@ -16,10 +18,13 @@ from app.models import (
     get_task,
     init_db,
     list_enabled_tasks,
+    list_send_logs,
     list_tasks,
+    record_send_log,
     update_task,
 )
 from app.weather import (
+    fetch_air_quality,
     geocode_city,
     fetch_weather,
     weather_code_to_cn,
@@ -28,14 +33,15 @@ from app.weather import (
 
 TZ = pytz.timezone("Asia/Hong_Kong")
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-)
+_setup_logging()
 log = logging.getLogger(__name__)
 
 app = Flask(__name__)
-app.secret_key = "weather-email-secret-key-change-in-production"
+_SECRET_KEY = os.getenv("SECRET_KEY")
+if not _SECRET_KEY:
+    log.warning("SECRET_KEY 未设置，使用不安全的默认密钥（仅适用于开发环境）")
+    _SECRET_KEY = "dev-secret-key-do-not-use-in-production"
+app.secret_key = _SECRET_KEY
 
 scheduler = BackgroundScheduler(timezone=TZ)
 
@@ -58,6 +64,9 @@ def send_weather_job(task_id):
     try:
         lat, lon, _, _ = geocode_city(city)
         data = fetch_weather(lat, lon, forecast_days=7)
+        aqi_data = fetch_air_quality(lat, lon)
+        if aqi_data:
+            data["air_quality"] = aqi_data
         cur = data["current"]
         weather_icon = weather_code_to_icon(cur["weather_code"])
         weather_desc = weather_code_to_cn(cur["weather_code"])
@@ -70,9 +79,11 @@ def send_weather_job(task_id):
             subject_extra=f"· {weather_icon} {weather_desc} {temp_c:.0f}°C",
         )
         detail = f"{weather_desc} {temp_c:.0f}°C"
+        record_send_log(task_id, "success", detail)
         log.info("Weather task sent successfully: %s - %s", task_name, detail)
         return True, detail
     except Exception as exc:
+        record_send_log(task_id, "error", "", str(exc))
         log.error("Weather task failed: %s - %s", task_name, exc)
         return False, str(exc)
 
@@ -118,12 +129,13 @@ def index():
             next_runs.append(next_run)
         tasks.append(task)
 
+    logs = list_send_logs(limit=10)
     stats = {
         "total": len(tasks),
         "enabled": sum(1 for task in tasks if task["enabled"]),
         "next_run": min(next_runs) if next_runs else "未设置",
     }
-    return render_template("index.html", tasks=tasks, stats=stats)
+    return render_template("index.html", tasks=tasks, stats=stats, logs=logs)
 
 
 @app.route("/config")
@@ -159,7 +171,7 @@ def edit_task(task_id):
         return redirect(url_for("index"))
 
     if request.method == "POST":
-        update_task(task_id, _task_data_from_form(request.form))
+        update_task(task_id, _task_data_from_form(request.form, task_id=task_id))
         reschedule_jobs()
         flash("任务已保存", "success")
         return redirect(url_for("index"))
@@ -191,6 +203,17 @@ def send_now(task_id):
     return redirect(url_for("index"))
 
 
+@app.route("/health")
+def health():
+    """Docker 健康检查端点"""
+    tasks = list_tasks()
+    return {
+        "status": "ok",
+        "tasks": len(tasks),
+        "enabled": sum(1 for t in tasks if t["enabled"]),
+    }
+
+
 @app.route("/send-now", methods=["POST"])
 def legacy_send_now():
     """Compatibility route for the old single-task action."""
@@ -201,8 +224,29 @@ def legacy_send_now():
     return send_now(tasks[0]["id"])
 
 
-def _task_data_from_form(form):
-    return {
+@app.route("/tasks/<int:task_id>/test-email", methods=["POST"])
+def test_email(task_id):
+    """发送测试邮件验证配置（不保存）"""
+    task_data = _task_data_from_form(request.form, task_id=task_id)
+    task_data["id"] = task_id
+    try:
+        test_html = (
+            "<html><body style='font-family:sans-serif;padding:20px;'>"
+            "<h2>✅ 测试邮件发送成功</h2>"
+            "<p>SMTP 配置验证通过，可以正常发送邮件。</p>"
+            f"<p>收件人: {task_data.get('email_to', '未设置')}</p>"
+            "<hr><p style='color:#999;font-size:12px;'>weather-email · 测试邮件</p>"
+            "</body></html>"
+        )
+        send_email(task_data, test_html, subject_extra="· 配置测试")
+        flash("测试邮件发送成功！请检查收件箱。", "success")
+    except Exception as exc:
+        flash(f"测试邮件发送失败：{exc}", "error")
+    return redirect(url_for("edit_task", task_id=task_id))
+
+
+def _task_data_from_form(form, task_id=None):
+    data = {
         "name": form.get("name", ""),
         "enabled": "1" if form.get("enabled") == "1" else "0",
         "smtp_server": form.get("smtp_server", ""),
@@ -219,6 +263,11 @@ def _task_data_from_form(form):
         "city": form.get("city", "Wuxi"),
         "city_display_name": form.get("city_display_name", "无锡"),
     }
+    if task_id is not None and not data["smtp_password"]:
+        old = get_task(task_id)
+        if old:
+            data["smtp_password"] = old.get("smtp_password", "")
+    return data
 
 
 def _format_next_run(job):
@@ -229,7 +278,18 @@ def _format_next_run(job):
 
 # ── Startup ───────────────────────────────────────────────
 
+def _shutdown_handler(signum, frame):
+    log.info("收到信号 %s，正在关闭调度器...", signum)
+    scheduler.shutdown(wait=False)
+    log.info("调度器已关闭")
+    os._exit(0)
+
+
 def main():
+    import signal
+    signal.signal(signal.SIGTERM, _shutdown_handler)
+    signal.signal(signal.SIGINT, _shutdown_handler)
+
     log.info("weather-email service starting")
     init_db()
     reschedule_jobs()

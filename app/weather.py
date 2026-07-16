@@ -1,9 +1,12 @@
 ﻿# -*- coding: utf-8 -*-
 """天气数据获取模块 - Open-Meteo (Geocoding + Forecast API)"""
 
+from __future__ import annotations
+
 import logging
 import re
 from datetime import datetime
+from typing import Any
 
 import requests
 
@@ -11,6 +14,19 @@ log = logging.getLogger(__name__)
 
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+
+# European AQI 等级
+AQI_LEVELS = [
+    (20, "优", "🟢"),
+    (40, "一般", "🟡"),
+    (60, "中等", "🟠"),
+    (80, "差", "🔴"),
+    (100, "很差", "🟣"),
+]
+
+# 恶劣天气码
+SEVERE_WEATHER_CODES = {95, 96, 99}
 
 # ── WMO 天气码 → 中文描述 ──────────────────────────────────
 WMO_CODES_CN = {
@@ -42,12 +58,12 @@ WMO_ICONS = {
 }
 
 
-def _is_coordinates(text):
+def _is_coordinates(text: str) -> bool:
     """检测输入是否为坐标格式 (如 '30.07,118.57')"""
     return bool(re.match(r'^-?\d+\.?\d*,\s*-?\d+\.?\d*$', text.strip()))
 
 
-def geocode_city(city_name):
+def geocode_city(city_name: str) -> tuple[float, float, str, str]:
     """将城市名解析为坐标，返回 (lat, lon, geocoded_name, admin)
 
     如果 city_name 是坐标格式则直接解析。
@@ -77,17 +93,60 @@ def geocode_city(city_name):
     return lat, lon, name, admin
 
 
-def weather_code_to_cn(code):
+def weather_code_to_cn(code: int) -> str:
     """WMO 天气码转中文"""
     return WMO_CODES_CN.get(int(code), "未知")
 
 
-def weather_code_to_icon(code):
+def weather_code_to_icon(code: int) -> str:
     """WMO 天气码转 emoji"""
     return WMO_ICONS.get(int(code), "🌅")
 
 
-def deg_to_wind_dir(deg):
+def aqi_to_level(european_aqi: float) -> tuple[str, str]:
+    """AQI 数值转等级和图标"""
+    for threshold, label, icon in AQI_LEVELS:
+        if european_aqi <= threshold:
+            return icon, label
+    return "🟣", "极差"
+
+
+def is_severe_weather(weather_code: int) -> bool:
+    """是否为恶劣天气（雷暴/冰雹）"""
+    return int(weather_code) in SEVERE_WEATHER_CODES
+
+
+def fetch_air_quality(lat: float, lon: float) -> dict[str, Any] | None:
+    """从 Open-Meteo Air Quality API 获取空气质量"""
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "current": "european_aqi,pm2_5,pm10",
+    }
+    log.info("Fetching air quality for (%.4f, %.4f)", lat, lon)
+    try:
+        resp = requests.get(AIR_QUALITY_URL, params=params, timeout=15)
+        resp.raise_for_status()
+        raw = resp.json()
+        cur = raw.get("current", {})
+        aqi = cur.get("european_aqi")
+        if aqi is None:
+            log.info("Air quality data not available")
+            return None
+        icon, label = aqi_to_level(aqi)
+        return {
+            "aqi": round(aqi),
+            "level": label,
+            "icon": icon,
+            "pm2_5": cur.get("pm2_5"),
+            "pm10": cur.get("pm10"),
+        }
+    except Exception as exc:
+        log.warning("Failed to fetch air quality: %s", exc)
+        return None
+
+
+def deg_to_wind_dir(deg: float) -> str:
     """角度转中文风向"""
     dirs = ["北", "东北偏北", "东北", "东北偏东",
             "东", "东南偏东", "东南", "东南偏南",
@@ -97,7 +156,7 @@ def deg_to_wind_dir(deg):
     return dirs[idx]
 
 
-def fetch_weather(lat, lon, forecast_days=7):
+def fetch_weather(lat: float, lon: float, forecast_days: int = 7) -> dict[str, Any]:
     """从 Open-Meteo 获取天气数据，返回统一 dict"""
     params = {
         "latitude": lat,
@@ -168,7 +227,7 @@ def fetch_weather(lat, lon, forecast_days=7):
     }
 
 
-def build_suggestion(temp_c, weather_code, uv_index=None):
+def build_suggestion(temp_c: float, weather_code: int, uv_index: float | None = None) -> list[dict[str, str]]:
     """根据温度和天气码生成生活建议，返回列表"""
     temp = int(temp_c)
     suggestions = []

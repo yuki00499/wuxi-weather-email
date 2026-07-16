@@ -42,7 +42,7 @@
             </div>
             <div class="field">
                 <label for="city">城市代码</label>
-                <input type="text" id="city" name="city" value="{{ task.city }}" placeholder="Wuxi 或 30.07,118.57" required>
+                <input type="text" id="city" name="city" value="{{ task.city }}" placeholder="Wuxi 或 30.07,118.57" required autocomplete="off">
             </div>
             <div class="field field-wide">
                 <label for="subject_prefix">邮件主题前缀</label>
@@ -78,7 +78,7 @@
             </div>
             <div class="field">
                 <label for="smtp_password">SMTP 密码或授权码</label>
-                <input type="password" id="smtp_password" name="smtp_password" value="{{ task.smtp_password }}">
+                <input type="password" id="smtp_password" name="smtp_password" placeholder="{% if task.id %}留空则保持不变{% else %}必填{% endif %}"{% if not task.id %} required{% endif %}>
             </div>
             <div class="field">
                 <label for="smtp_from">发件人地址</label>
@@ -112,9 +112,85 @@
         </div>
     </section>
 
+    {% if mode == 'edit' and task.id %}
+    <div class="sticky-actions" style="justify-content:space-between;">
+        <div>
+            <button type="submit" formaction="/tasks/{{ task.id }}/test-email" formmethod="POST" class="btn btn-secondary">发送测试邮件</button>
+        </div>
+        <div>
+            <a href="/" class="btn btn-secondary">取消</a>
+            <button type="submit" class="btn btn-primary">保存任务</button>
+        </div>
+    </div>
+    {% else %}
     <div class="sticky-actions">
         <a href="/" class="btn btn-secondary">取消</a>
         <button type="submit" class="btn btn-primary">保存任务</button>
     </div>
+    {% endif %}
 </form>
+<script>
+(function() {
+    var cityInput = document.getElementById('city');
+    var displayInput = document.getElementById('city_display_name');
+    var timer = null;
+    var dropdown = null;
+
+    function closeDropdown() {
+        if (dropdown) { document.body.removeChild(dropdown); dropdown = null; }
+    }
+
+    function showAndPositionDropdown() {
+        if (!dropdown || !cityInput) return;
+        document.body.appendChild(dropdown);
+        var rect = cityInput.getBoundingClientRect();
+        dropdown.style.cssText = 'position:fixed;left:' + rect.left + 'px;top:' + (rect.bottom + 4) + 'px;width:' + rect.width + 'px;z-index:9999';
+    }
+
+    cityInput.addEventListener('input', function() {
+        clearTimeout(timer);
+        closeDropdown();
+        var q = this.value.trim();
+        if (q.length < 2 || /^-?\d/.test(q)) return;
+        timer = setTimeout(function() {
+            fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=5&language=zh&format=json')
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    closeDropdown();
+                    var results = data.results || [];
+                    if (!results.length) return;
+                    var list = document.createElement('div');
+                    list.className = 'city-suggestions-list';
+                    results.forEach(function(r) {
+                        var label = r.name;
+                        if (r.admin1) label += ', ' + r.admin1;
+                        if (r.country) label += ', ' + r.country;
+                        var item = document.createElement('div');
+                        item.className = 'city-suggestion-item';
+                        item.setAttribute('data-name', r.name);
+                        item.setAttribute('data-display', r.name + (r.admin1 ? ', ' + r.admin1 : ''));
+                        item.textContent = label;
+                        item.onmousedown = function(e) { e.preventDefault(); };
+                        item.addEventListener('click', function() {
+                            cityInput.value = r.name;
+                            if (displayInput) displayInput.value = this.getAttribute('data-display');
+                            closeDropdown();
+                        });
+                        list.appendChild(item);
+                    });
+                    dropdown = list;
+                    showAndPositionDropdown();
+                })
+                .catch(function() { closeDropdown(); });
+        }, 300);
+    });
+
+    cityInput.addEventListener('blur', function() {
+        setTimeout(closeDropdown, 300);
+    });
+
+    window.addEventListener('scroll', closeDropdown, true);
+    window.addEventListener('resize', closeDropdown);
+})();
+</script>
 {% endblock %}

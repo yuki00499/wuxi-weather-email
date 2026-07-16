@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """邮件服务模块 - HTML 模板构建 + SMTP 发送"""
 
+from __future__ import annotations
+
 import smtplib
 import logging
 from datetime import datetime
@@ -8,6 +10,7 @@ from email.header import Header
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formataddr
+from typing import Any
 
 import pytz
 
@@ -15,6 +18,7 @@ from app.weather import (
     weather_code_to_cn,
     weather_code_to_icon,
     build_suggestion,
+    is_severe_weather,
 )
 from app.chart import build_temperature_chart, build_forecast_chart
 
@@ -25,7 +29,7 @@ TZ = pytz.timezone("Asia/Hong_Kong")
 WEEKDAY_CN = {0: "周一", 1: "周二", 2: "周三", 3: "周四", 4: "周五", 5: "周六", 6: "周日"}
 
 
-def _build_highlights(current, daily_today):
+def _build_highlights(current: dict[str, Any], daily_today: dict[str, Any] | None) -> list[str]:
     """根据今日天气生成 1-2 条要点"""
     highlights = []
     temp = current["temp_c"]
@@ -56,7 +60,7 @@ def _build_highlights(current, daily_today):
     return highlights[:2]
 
 
-def _build_daily_cards(daily_list):
+def _build_daily_cards(daily_list: list[dict[str, Any]]) -> str:
     """生成未来几日卡片 + CSS 趋势条的 HTML"""
     if not daily_list:
         return ""
@@ -90,7 +94,13 @@ def _build_daily_cards(daily_list):
 {cards}</table>"""
 
 
-def build_html(data, config):
+def _aqi_html(aqi_data: dict[str, Any] | None) -> str:
+    if not aqi_data:
+        return "无数据"
+    return f"{aqi_data['icon']} {aqi_data['level']} {aqi_data['aqi']}"
+
+
+def build_html(data: dict[str, Any], config: dict[str, Any]) -> str:
     """构建天气 HTML 邮件"""
     city_name = config.get("city_display_name", "")
     if not city_name and data.get("location"):
@@ -104,7 +114,10 @@ def build_html(data, config):
     current = data["current"]
     daily_list = data.get("daily", [])
     hourly = data.get("hourly", [])
-    daily_today = daily_list[0] if daily_list else None
+    if daily_list:
+        daily_today = daily_list[0]
+    else:
+        daily_today = {"max_c": 0, "min_c": 0, "precip_prob_max": 0, "sunrise": "--:--", "sunset": "--:--"}
 
     weather_code = current["weather_code"]
     weather_icon = weather_code_to_icon(weather_code)
@@ -120,6 +133,18 @@ def build_html(data, config):
     now = datetime.now(TZ)
     wd = WEEKDAY_CN.get(now.weekday(), "")
     today_str = now.strftime("%Y-%m-%d") + " " + wd
+
+    # AQI
+    aqi_data = data.get("air_quality")
+
+    # Severe weather warning
+    severe_warning_html = ""
+    if is_severe_weather(weather_code):
+        severe_warning_html = (
+            '<div style="padding:14px 20px;margin:0 32px 6px;background:#fff3cd;'
+            'border:1px solid #ffc107;border-radius:8px;font-size:14px;font-weight:700;color:#856404;">'
+            '⚠️ 今日有雷暴/冰雹等恶劣天气，请注意安全！</div>'
+        )
 
     # Highlights
     highlights = _build_highlights(current, daily_today)
@@ -271,9 +296,10 @@ def build_html(data, config):
         </tr>
         <tr>
             <td class='detail-item detail-left'><div class=detail-label>日出 / 日落</div><div class=detail-value>{daily_today['sunrise']} / {daily_today['sunset']}</div></td>
-            <td class='detail-item detail-right'><div class=detail-label> </div><div class=detail-value> </div></td>
+            <td class='detail-item detail-right'><div class=detail-label>空气质量</div><div class=detail-value>{_aqi_html(aqi_data)}</div></td>
         </tr>
     </table>
+    {severe_warning_html}
     {chart_html}
     {forecast_chart_html}
     <div class=section>
@@ -296,7 +322,7 @@ def build_html(data, config):
     return html
 
 
-def send_email(config, html_body, subject_extra=""):
+def send_email(config: dict[str, Any], html_body: str, subject_extra: str = "") -> None:
     """发送 HTML 邮件"""
     today_str = datetime.now(TZ).strftime("%Y-%m-%d")
     subject_prefix = config.get("subject_prefix", "[天气日报]")

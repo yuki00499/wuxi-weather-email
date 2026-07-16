@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """气温图表生成模块 - matplotlib 折线图"""
 
+from __future__ import annotations
+
 import base64
 import io
 import logging
 from datetime import datetime
+from typing import Any
 
 import matplotlib
 matplotlib.use("Agg")
@@ -19,7 +22,7 @@ _FONT_CANDIDATES = [
     "SimHei", "Microsoft YaHei",
 ]
 
-def _setup_chinese_font():
+def _setup_chinese_font() -> str | None:
     available = {f.name for f in fm.fontManager.ttflist}
     for font_name in _FONT_CANDIDATES:
         if font_name in available:
@@ -45,7 +48,7 @@ COLOR_AXIS = "#d3d3d3"
 COLOR_LABEL = "#9aa3ad"
 
 
-def _build_hourly_chart(hourly):
+def _build_hourly_chart(hourly: list[dict[str, Any]]) -> str | None:
     """生成逐时折线图（极简风格）"""
     hours = []
     temps = []
@@ -136,7 +139,7 @@ def _build_hourly_chart(hourly):
     return _fig_to_b64(fig)
 
 
-def _build_forecast_chart(daily_list):
+def _build_forecast_chart(daily_list: list[dict[str, Any]]) -> str | None:
     """生成多日气温趋势图（极简风格）"""
     if len(daily_list) < 2:
         return None
@@ -209,7 +212,7 @@ def _build_forecast_chart(daily_list):
     return _fig_to_b64(fig)
 
 
-def _fig_to_b64(fig):
+def _fig_to_b64(fig) -> str:
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=120, bbox_inches="tight",
                 facecolor=fig.get_facecolor(), edgecolor="none",
@@ -219,13 +222,13 @@ def _fig_to_b64(fig):
     return base64.b64encode(buf.read()).decode("utf-8")
 
 
-def build_temperature_chart(data):
+def build_temperature_chart(data: dict[str, Any]) -> str | None:
     """生成今日逐时气温折线图"""
     hourly = data.get("hourly", [])
     return _build_hourly_chart(hourly)
 
 
-def build_forecast_chart(data):
+def build_forecast_chart(data: dict[str, Any]) -> str | None:
     """生成多日气温趋势折线图"""
     daily_list = data.get("daily", [])
     return _build_forecast_chart(daily_list)

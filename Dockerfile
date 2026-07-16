@@ -16,15 +16,16 @@ RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple -r re
 
 # 复制应用代码
 COPY app/ ./app/
+COPY run.py .
 
 # 创建数据目录
 RUN mkdir -p /app/data
 
 # 设置时区
 ENV TZ=Asia/Hong_Kong
-RUN ln -snf /usr/share/zoneinfo/ /etc/localtime && echo  > /etc/timezone
+RUN ln -snf /usr/share/zoneinfo/Asia/Hong_Kong /etc/localtime && echo "Asia/Hong_Kong" > /etc/timezone
 
 # 暴露 Web UI 端口
 EXPOSE 5000
 
-CMD ["python", "-m", "app.main"]
+CMD ["python", "run.py"]

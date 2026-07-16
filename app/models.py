@@ -1,10 +1,23 @@
 # -*- coding: utf-8 -*-
 """SQLite persistence for weather-email configuration and tasks."""
 
+from __future__ import annotations
+
 import logging
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
+from typing import Any
+
+import pytz
+
+_ENCRYPT_AVAILABLE = False
+try:
+    from app.crypto import decrypt_value as _decrypt, encrypt_value as _encrypt
+    _ENCRYPT_AVAILABLE = True
+except ImportError:
+    _encrypt = _decrypt = lambda x: x
 
 log = logging.getLogger(__name__)
 
@@ -65,14 +78,14 @@ ENV_MAP = {
 }
 
 
-def _get_conn():
+def _get_conn() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db():
+def init_db() -> None:
     """Initialize tables and migrate the old single config to a default task."""
     conn = _get_conn()
     conn.execute(
@@ -102,13 +115,26 @@ def init_db():
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS send_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            weather_summary TEXT NOT NULL DEFAULT '',
+            error_message TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
     _ensure_legacy_config(conn)
     _migrate_config_to_default_task(conn)
+    _migrate_passwords(conn)
     conn.commit()
     conn.close()
 
 
-def _ensure_legacy_config(conn):
+def _ensure_legacy_config(conn: sqlite3.Connection) -> None:
     existing = {row["key"] for row in conn.execute("SELECT key FROM config")}
     for key, default_val in DEFAULTS.items():
         if key not in existing:
@@ -124,7 +150,7 @@ def _ensure_legacy_config(conn):
             )
 
 
-def _migrate_config_to_default_task(conn):
+def _migrate_config_to_default_task(conn: sqlite3.Connection) -> None:
     count = conn.execute("SELECT COUNT(*) AS count FROM tasks").fetchone()["count"]
     if count:
         return
@@ -134,11 +160,32 @@ def _migrate_config_to_default_task(conn):
     task.update(config)
     task["name"] = TASK_DEFAULTS["name"]
     task["enabled"] = "1"
+    if task.get("smtp_password") and not task["smtp_password"].startswith("enc:"):
+        task["smtp_password"] = _encrypt(task["smtp_password"])
     _insert_task(conn, task)
     log.info("legacy config migrated to default task")
 
 
-def get_config(key):
+def _migrate_passwords(conn: sqlite3.Connection) -> None:
+    """Encrypt existing plaintext passwords in tasks table."""
+    rows = conn.execute("SELECT id, smtp_password FROM tasks").fetchall()
+    for row in rows:
+        pwd = row["smtp_password"]
+        if pwd and not pwd.startswith("enc:"):
+            encrypted = _encrypt(pwd)
+            conn.execute("UPDATE tasks SET smtp_password = ? WHERE id = ?", (encrypted, row["id"]))
+            log.info("Migrated password for task %s", row["id"])
+
+    rows2 = conn.execute("SELECT key, value FROM config WHERE key = 'smtp_password'").fetchall()
+    for row in rows2:
+        pwd = row["value"]
+        if pwd and not pwd.startswith("enc:"):
+            encrypted = _encrypt(pwd)
+            conn.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('smtp_password', ?)", (encrypted,))
+            log.info("Migrated smtp_password in legacy config")
+
+
+def get_config(key: str) -> str:
     """Get a legacy config value."""
     conn = _get_conn()
     row = conn.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
@@ -148,7 +195,7 @@ def get_config(key):
     return DEFAULTS.get(key, "")
 
 
-def get_all_configs():
+def get_all_configs() -> dict[str, str]:
     """Get all legacy config values."""
     conn = _get_conn()
     result = _get_all_configs_from_conn(conn)
@@ -156,7 +203,7 @@ def get_all_configs():
     return result
 
 
-def _get_all_configs_from_conn(conn):
+def _get_all_configs_from_conn(conn: sqlite3.Connection) -> dict[str, str]:
     rows = conn.execute("SELECT key, value FROM config").fetchall()
     result = dict(DEFAULTS)
     for row in rows:
@@ -164,7 +211,7 @@ def _get_all_configs_from_conn(conn):
     return result
 
 
-def set_config(key, value):
+def set_config(key: str, value: str) -> None:
     """Set a legacy config value."""
     conn = _get_conn()
     conn.execute(
@@ -175,7 +222,7 @@ def set_config(key, value):
     conn.close()
 
 
-def save_configs(data: dict):
+def save_configs(data: dict[str, str]) -> None:
     """Save legacy config values."""
     conn = _get_conn()
     for key, value in data.items():
@@ -188,7 +235,7 @@ def save_configs(data: dict):
     conn.close()
 
 
-def list_tasks():
+def list_tasks() -> list[dict[str, Any]]:
     """Return all tasks ordered by creation."""
     conn = _get_conn()
     rows = conn.execute("SELECT * FROM tasks ORDER BY id ASC").fetchall()
@@ -196,7 +243,7 @@ def list_tasks():
     return [_row_to_task(row) for row in rows]
 
 
-def list_enabled_tasks():
+def list_enabled_tasks() -> list[dict[str, Any]]:
     """Return enabled tasks ordered by creation."""
     conn = _get_conn()
     rows = conn.execute(
@@ -206,7 +253,7 @@ def list_enabled_tasks():
     return [_row_to_task(row) for row in rows]
 
 
-def get_task(task_id):
+def get_task(task_id: int) -> dict[str, Any] | None:
     """Return one task or None."""
     conn = _get_conn()
     row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -214,7 +261,7 @@ def get_task(task_id):
     return _row_to_task(row) if row else None
 
 
-def create_task(data):
+def create_task(data: dict[str, Any]) -> int:
     """Create a task and return its id."""
     conn = _get_conn()
     task_id = _insert_task(conn, _normalize_task_data(data))
@@ -223,7 +270,7 @@ def create_task(data):
     return task_id
 
 
-def update_task(task_id, data):
+def update_task(task_id: int, data: dict[str, Any]) -> None:
     """Update an existing task."""
     values = _normalize_task_data(data)
     assignments = ", ".join(f"{field} = ?" for field in TASK_FIELDS)
@@ -239,7 +286,7 @@ def update_task(task_id, data):
     conn.close()
 
 
-def delete_task(task_id):
+def delete_task(task_id: int) -> None:
     """Delete a task."""
     conn = _get_conn()
     conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
@@ -247,7 +294,57 @@ def delete_task(task_id):
     conn.close()
 
 
-def _insert_task(conn, data):
+_LOG_CLEANUP_LIMIT = 500
+_LOG_CLEANUP_KEEP = 200
+_TZ = pytz.timezone("Asia/Hong_Kong")
+
+
+def record_send_log(task_id: int, status: str, weather_summary: str = "", error_message: str = "") -> None:
+    conn = _get_conn()
+    now_str = datetime.now(_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        "INSERT INTO send_logs (task_id, status, weather_summary, error_message, created_at) VALUES (?, ?, ?, ?, ?)",
+        (task_id, status, weather_summary, error_message, now_str),
+    )
+    _cleanup_send_logs(conn)
+    conn.commit()
+    conn.close()
+
+
+def list_send_logs(task_id: int | None = None, limit: int = 20) -> list[dict[str, Any]]:
+    conn = _get_conn()
+    if task_id:
+        rows = conn.execute(
+            "SELECT * FROM send_logs WHERE task_id = ? ORDER BY id DESC LIMIT ?",
+            (task_id, limit),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM send_logs ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def _cleanup_send_logs(conn: sqlite3.Connection) -> None:
+    count = conn.execute("SELECT COUNT(*) AS c FROM send_logs").fetchone()["c"]
+    if count > _LOG_CLEANUP_LIMIT:
+        keep_ids = conn.execute(
+            "SELECT id FROM send_logs ORDER BY id DESC LIMIT ?",
+            (_LOG_CLEANUP_KEEP,),
+        ).fetchall()
+        if keep_ids:
+            ids = [r["id"] for r in keep_ids]
+            placeholders = ",".join("?" for _ in ids)
+            conn.execute(
+                f"DELETE FROM send_logs WHERE id NOT IN ({placeholders})",
+                ids,
+            )
+            log.info("Cleaned up send_logs: kept %s records", len(ids))
+
+
+def _insert_task(conn: sqlite3.Connection, data: dict[str, Any]) -> int:
     values = _normalize_task_data(data)
     fields = ", ".join(TASK_FIELDS)
     placeholders = ", ".join("?" for _ in TASK_FIELDS)
@@ -258,7 +355,7 @@ def _insert_task(conn, data):
     return cursor.lastrowid
 
 
-def _normalize_task_data(data):
+def _normalize_task_data(data: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(TASK_DEFAULTS)
     normalized.update({key: value for key, value in data.items() if key in TASK_FIELDS})
 
@@ -280,18 +377,24 @@ def _normalize_task_data(data):
     for key in TASK_FIELDS:
         if key not in ("enabled", "send_hour", "send_minute"):
             normalized[key] = str(normalized.get(key, "")).strip()
+
+    if normalized["smtp_password"] and not normalized["smtp_password"].startswith("enc:"):
+        normalized["smtp_password"] = _encrypt(normalized["smtp_password"])
+
     return normalized
 
 
-def _row_to_task(row):
+def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
     task = dict(row)
     task["enabled"] = int(task.get("enabled") or 0)
     task["send_hour"] = int(task.get("send_hour") or 0)
     task["send_minute"] = int(task.get("send_minute") or 0)
+    if task.get("smtp_password"):
+        task["smtp_password"] = _decrypt(task["smtp_password"])
     return task
 
 
-def _clamp_int(value, min_value, max_value, default):
+def _clamp_int(value: Any, min_value: int, max_value: int, default: int) -> int:
     try:
         number = int(value)
     except (TypeError, ValueError):
@@ -299,7 +402,7 @@ def _clamp_int(value, min_value, max_value, default):
     return max(min_value, min(max_value, number))
 
 
-def _mask_value(key, value):
+def _mask_value(key: str, value: str) -> str:
     """Mask sensitive values for logs."""
     if key in ("smtp_password",):
         return "***" if value else "(empty)"

@@ -504,7 +504,7 @@ select:focus {
         max-width: none;
     }
 
-    .sticky-actions {
+.sticky-actions {
         flex-direction: column-reverse;
     }
 
@@ -514,3 +514,15 @@ select:focus {
         width: 100%;
     }
 }
+
+.city-suggestions-list {
+    background:#fff; border:1px solid var(--border-strong);
+    border-radius:var(--radius); box-shadow:var(--shadow);
+    max-height:240px; overflow-y:auto;
+}
+.city-suggestion-item {
+    padding:10px 12px; cursor:pointer; font-size:14px; color:var(--text); background:#fff;
+    border-bottom:1px solid var(--border);
+}
+.city-suggestion-item:last-child { border-bottom:none; }
+.city-suggestion-item:hover { background:var(--surface-soft); }

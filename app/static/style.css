@@ -265,6 +265,11 @@ h2 {
     color: var(--text-muted);
 }
 
+.status-alert {
+    background: #fdeaea;
+    color: #d9423a;
+}
+
 .row-actions {
     display: flex;
     justify-content: flex-end;
@@ -526,3 +531,249 @@ select:focus {
 }
 .city-suggestion-item:last-child { border-bottom:none; }
 .city-suggestion-item:hover { background:var(--surface-soft); }
+
+/* ── 天气预览面板 ── */
+.weather-preview-container {
+    min-height: 120px;
+}
+
+.weather-preview-panel {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    overflow: hidden;
+}
+
+.preview-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-soft);
+}
+
+.preview-header h3 {
+    margin: 0;
+    font-size: 15px;
+    color: var(--text);
+}
+
+.preview-timestamp {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.preview-hero {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 22px 18px;
+    border-bottom: 1px solid var(--border);
+}
+
+.preview-hero-icon {
+    font-size: 44px;
+    line-height: 1;
+}
+
+.preview-hero-temp {
+    font-size: 40px;
+    font-weight: 300;
+    color: var(--text);
+    min-width: 80px;
+}
+
+.preview-hero-desc {
+    font-size: 14px;
+    color: var(--text-soft);
+}
+
+.preview-section {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.preview-section:last-of-type {
+    border-bottom: none;
+}
+
+.preview-section-title {
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-soft);
+}
+
+.preview-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.preview-detail {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--surface-soft);
+    border-radius: var(--radius);
+}
+
+.preview-detail-label {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.preview-detail-value {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    text-align: right;
+}
+
+.preview-hourly-scroll {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+}
+
+.preview-hourly-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 14px;
+    background: var(--surface-soft);
+    border-radius: var(--radius);
+    min-width: 72px;
+    flex-shrink: 0;
+}
+
+.preview-hourly-time {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 700;
+}
+
+.preview-hourly-icon {
+    font-size: 20px;
+}
+
+.preview-hourly-temp {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+}
+
+.preview-daily-list {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+}
+
+.preview-daily-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 12px;
+    background: var(--surface-soft);
+    border-radius: var(--radius);
+    min-width: 90px;
+    flex-shrink: 0;
+}
+
+.preview-daily-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.preview-daily-icon {
+    font-size: 22px;
+}
+
+.preview-daily-temps {
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.preview-daily-high {
+    color: #c96f5d;
+    font-weight: 700;
+}
+
+.preview-daily-low {
+    color: var(--text-soft);
+}
+
+.preview-footer {
+    padding: 10px 16px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--surface-soft);
+}
+
+.preview-loading,
+.preview-empty,
+.preview-error {
+    padding: 32px 16px;
+    text-align: center;
+    font-size: 14px;
+    color: var(--text-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-soft);
+}
+
+.preview-error {
+    color: var(--danger);
+    border-color: #e0c8c8;
+}
+
+/* ── 主页天气查询面板 ── */
+.weather-panel .panel-header {
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.weather-lookup {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.weather-lookup input {
+    width: 220px;
+    min-height: 38px;
+    padding: 8px 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+}
+
+.weather-lookup input:focus {
+    outline: 2px solid rgba(54, 69, 79, 0.14);
+    border-color: var(--accent);
+}
+
+.weather-lookup .btn {
+    white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+    .weather-lookup {
+        width: 100%;
+    }
+    .weather-lookup input {
+        flex: 1;
+        width: auto;
+    }
+}

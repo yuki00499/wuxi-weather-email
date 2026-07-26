@@ -1,0 +1,83 @@
+<!-- weather preview partial, rendered by /api/weather-preview -->
+<div class="weather-preview-panel">
+    <div class="preview-header">
+        <h3>{{ data.current.weather_icon }} {{ city_name }} · 天气预览</h3>
+        <span class="preview-timestamp">更新于 {{ now_str }}</span>
+    </div>
+
+    <div class="preview-hero">
+        <div class="preview-hero-icon">{{ data.current.weather_icon }}</div>
+        <div class="preview-hero-temp">{{ data.current.temp_c }}°C</div>
+        <div class="preview-hero-desc">{{ data.current.weather_desc }} · 体感 {{ data.current.feels_like_c }}°C</div>
+    </div>
+
+    <div class="preview-section">
+        <h4 class="preview-section-title">天气详情</h4>
+        <div class="preview-detail-grid">
+            <div class="preview-detail">
+                <span class="preview-detail-label">最高 / 最低</span>
+                <span class="preview-detail-value">{{ data.daily_today.max_c }}°C / {{ data.daily_today.min_c }}°C</span>
+            </div>
+            <div class="preview-detail">
+                <span class="preview-detail-label">湿度</span>
+                <span class="preview-detail-value">{{ data.current.humidity }}%</span>
+            </div>
+            <div class="preview-detail">
+                <span class="preview-detail-label">风向 / 风速</span>
+                <span class="preview-detail-value">{{ data.current.wind_dir_text }} · {{ data.current.wind_speed_kmh }} km/h</span>
+            </div>
+            <div class="preview-detail">
+                <span class="preview-detail-label">紫外线指数</span>
+                <span class="preview-detail-value">{{ data.current.uv_index }}</span>
+            </div>
+            <div class="preview-detail">
+                <span class="preview-detail-label">能见度</span>
+                <span class="preview-detail-value">{{ data.current.visibility_km }} km</span>
+            </div>
+            <div class="preview-detail">
+                <span class="preview-detail-label">日出 / 日落</span>
+                <span class="preview-detail-value">{{ data.daily_today.sunrise }} / {{ data.daily_today.sunset }}</span>
+            </div>
+            <div class="preview-detail">
+                <span class="preview-detail-label">降雨概率</span>
+                <span class="preview-detail-value">{{ data.daily_today.precip_prob_max }}%</span>
+            </div>
+            <div class="preview-detail">
+                <span class="preview-detail-label">空气质量</span>
+                <span class="preview-detail-value">{{ data.aqi_html | safe }}</span>
+            </div>
+        </div>
+    </div>
+
+    {% if data.hourly %}
+    <div class="preview-section">
+        <h4 class="preview-section-title">逐时预报</h4>
+        <div class="preview-hourly-scroll">
+            {% for h in data.hourly[:8] %}
+            <div class="preview-hourly-item">
+                <span class="preview-hourly-time">{{ h.time }}</span>
+                <span class="preview-hourly-icon">{{ h.weather_icon }}</span>
+                <span class="preview-hourly-temp">{{ h.temp_c }}°</span>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if data.daily %}
+    <div class="preview-section">
+        <h4 class="preview-section-title">多日预报</h4>
+        <div class="preview-daily-list">
+            {% for d in data.daily[:4] %}
+            <div class="preview-daily-item">
+                <span class="preview-daily-label">{{ d.date_label }}</span>
+                <span class="preview-daily-icon">{{ d.weather_icon }}</span>
+                <span class="preview-daily-temps"><span class="preview-daily-high">{{ d.max_c }}°</span> <span class="preview-daily-low">{{ d.min_c }}°</span></span>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="preview-footer">数据来源: Open-Meteo</div>
+</div>

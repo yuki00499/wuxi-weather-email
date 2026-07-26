@@ -227,6 +227,69 @@ def fetch_weather(lat: float, lon: float, forecast_days: int = 7) -> dict[str, A
     }
 
 
+# ── 和风天气预警 API ─────────────────────────────────────
+QWEATHER_ALERT_URL = "https://{api_host}/weatheralert/v1/current/{lat:.2f}/{lon:.2f}"
+
+QWEATHER_SEVERITY = {
+    "minor":    {"label": "蓝色预警", "css_color": "#1e50cd", "emoji": "🔵", "bg": "#e8f0fa"},
+    "moderate": {"label": "黄色预警", "css_color": "#e0a800", "emoji": "🟡", "bg": "#fef9e7"},
+    "severe":   {"label": "橙色预警", "css_color": "#e07b3a", "emoji": "🟠", "bg": "#fef3e8"},
+    "extreme":  {"label": "红色预警", "css_color": "#d9423a", "emoji": "🔴", "bg": "#fdeaea"},
+}
+
+
+def fetch_qweather_alerts(lat: float, lon: float, api_host: str, api_key: str) -> list[dict[str, Any]] | None:
+    """从和风天气获取实时预警。
+
+    返回预警列表（无预警时为空列表），失败时返回 None。
+    每项包含: id, sender, title, event_type, level, severity, description,
+              instruction, effective_time, expire_time, css_color, emoji, bg
+    """
+    if not api_host or not api_key:
+        return None
+
+    url = QWEATHER_ALERT_URL.format(api_host=api_host, lat=lat, lon=lon)
+    try:
+        resp = requests.get(
+            url,
+            params={"lang": "zh"},
+            headers={"X-QW-Api-Key": api_key},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+
+        if data.get("metadata", {}).get("zeroResult", True):
+            return []
+
+        alerts = []
+        for alert in data.get("alerts", []):
+            severity = alert.get("severity", "minor")
+            sev_info = QWEATHER_SEVERITY.get(severity, QWEATHER_SEVERITY["minor"])
+
+            alerts.append({
+                "id": alert.get("id", ""),
+                "sender": alert.get("senderName", ""),
+                "title": alert.get("headline", ""),
+                "event_type": alert.get("eventType", {}).get("name", ""),
+                "level": sev_info["label"],
+                "severity": severity,
+                "description": alert.get("description", ""),
+                "instruction": alert.get("instruction", ""),
+                "effective_time": alert.get("effectiveTime", ""),
+                "expire_time": alert.get("expireTime", ""),
+                "css_color": sev_info["css_color"],
+                "emoji": sev_info["emoji"],
+                "bg": sev_info["bg"],
+            })
+
+        return alerts
+
+    except Exception:
+        log.warning("获取和风天气预警失败", exc_info=True)
+        return None
+
+
 def build_suggestion(temp_c: float, weather_code: int, uv_index: float | None = None) -> list[dict[str, str]]:
     """根据温度和天气码生成生活建议，返回列表"""
     temp = int(temp_c)

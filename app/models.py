@@ -43,6 +43,10 @@ TASK_DEFAULTS = {
     "name": "默认天气日报",
     "enabled": "1",
     **DEFAULTS,
+    "alert_enabled": "0",
+    "alert_api_host": "",
+    "alert_api_key": "",
+    "alert_interval": "30",
 }
 
 TASK_FIELDS = (
@@ -61,7 +65,13 @@ TASK_FIELDS = (
     "send_minute",
     "city",
     "city_display_name",
+    "alert_enabled",
+    "alert_api_host",
+    "alert_api_key",
+    "alert_interval",
 )
+
+ALERT_FIELDS = ("alert_enabled", "alert_api_host", "alert_api_key", "alert_interval")
 
 ENV_MAP = {
     "smtp_server": "SMTP_SERVER",
@@ -130,6 +140,7 @@ def init_db() -> None:
     _ensure_legacy_config(conn)
     _migrate_config_to_default_task(conn)
     _migrate_passwords(conn)
+    _ensure_alert_columns(conn)
     conn.commit()
     conn.close()
 
@@ -183,6 +194,21 @@ def _migrate_passwords(conn: sqlite3.Connection) -> None:
             encrypted = _encrypt(pwd)
             conn.execute("INSERT OR REPLACE INTO config (key, value) VALUES ('smtp_password', ?)", (encrypted,))
             log.info("Migrated smtp_password in legacy config")
+
+
+def _ensure_alert_columns(conn: sqlite3.Connection) -> None:
+    """Add alert-related columns to tasks table if they don't exist."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
+    alert_cols = [
+        ("alert_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("alert_api_host", "TEXT NOT NULL DEFAULT ''"),
+        ("alert_api_key", "TEXT NOT NULL DEFAULT ''"),
+        ("alert_interval", "INTEGER NOT NULL DEFAULT 30"),
+    ]
+    for col_name, col_def in alert_cols:
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE tasks ADD COLUMN {col_name} {col_def}")
+            log.info("Added column %s to tasks table", col_name)
 
 
 def get_config(key: str) -> str:
@@ -373,6 +399,13 @@ def _normalize_task_data(data: dict[str, Any]) -> dict[str, Any]:
     )
     normalized["send_hour"] = _clamp_int(normalized.get("send_hour"), 0, 23, 8)
     normalized["send_minute"] = _clamp_int(normalized.get("send_minute"), 0, 59, 0)
+    normalized["alert_interval"] = _clamp_int(normalized.get("alert_interval"), 5, 360, 30)
+    normalized["alert_enabled"] = 1 if str(normalized.get("alert_enabled", "0")).lower() in (
+        "1",
+        "true",
+        "on",
+        "yes",
+    ) else 0
 
     for key in TASK_FIELDS:
         if key not in ("enabled", "send_hour", "send_minute"):
@@ -380,6 +413,9 @@ def _normalize_task_data(data: dict[str, Any]) -> dict[str, Any]:
 
     if normalized["smtp_password"] and not normalized["smtp_password"].startswith("enc:"):
         normalized["smtp_password"] = _encrypt(normalized["smtp_password"])
+
+    if normalized.get("alert_api_key") and not normalized["alert_api_key"].startswith("enc:"):
+        normalized["alert_api_key"] = _encrypt(normalized["alert_api_key"])
 
     return normalized
 
@@ -389,8 +425,12 @@ def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
     task["enabled"] = int(task.get("enabled") or 0)
     task["send_hour"] = int(task.get("send_hour") or 0)
     task["send_minute"] = int(task.get("send_minute") or 0)
+    task["alert_enabled"] = int(task.get("alert_enabled") or 0)
+    task["alert_interval"] = int(task.get("alert_interval") or 30)
     if task.get("smtp_password"):
         task["smtp_password"] = _decrypt(task["smtp_password"])
+    if task.get("alert_api_key"):
+        task["alert_api_key"] = _decrypt(task["alert_api_key"])
     return task
 
 
@@ -404,6 +444,6 @@ def _clamp_int(value: Any, min_value: int, max_value: int, default: int) -> int:
 
 def _mask_value(key: str, value: str) -> str:
     """Mask sensitive values for logs."""
-    if key in ("smtp_password",):
+    if key in ("smtp_password", "alert_api_key"):
         return "***" if value else "(empty)"
     return value

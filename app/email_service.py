@@ -351,3 +351,132 @@ def send_email(config: dict[str, Any], html_body: str, subject_extra: str = "") 
     server.login(config["smtp_username"], config["smtp_password"])
     server.sendmail(smtp_from, recipients, msg.as_string())
     server.quit()
+
+
+def build_alert_html(data: dict[str, Any], alerts: list[dict[str, Any]], config: dict[str, Any]) -> str:
+    """构建极端天气预警 HTML 邮件"""
+    city_name = config.get("city_display_name", "")
+    if not city_name:
+        city_name = "无锡"
+
+    now = datetime.now(TZ)
+    wd = WEEKDAY_CN.get(now.weekday(), "")
+    today_str = now.strftime("%Y-%m-%d") + " " + wd
+
+    current = data.get("current", {})
+    weather_code = current.get("weather_code", 0)
+    weather_icon = weather_code_to_icon(weather_code)
+    weather_desc = weather_code_to_cn(weather_code)
+    temp_c = current.get("temp_c", 0)
+    wind_cn = current.get("wind_dir_text", "不明")
+    wind_speed = current.get("wind_speed_kmh", 0)
+    humidity = current.get("humidity", 0)
+    visibility = current.get("visibility_km", 0)
+
+    daily_list = data.get("daily", [])
+    if daily_list:
+        dt = daily_list[0]
+    else:
+        dt = {"max_c": 0, "min_c": 0}
+
+    # 取最高严重度颜色
+    sev_order = {"extreme": 4, "severe": 3, "moderate": 2, "minor": 1}
+    max_sev = max(alerts, key=lambda a: sev_order.get(a.get("severity", "minor"), 0))
+    accent = max_sev.get("css_color", "#d9423a")
+
+    # 预警卡片
+    alert_cards = ""
+    for a in alerts:
+        eff = a.get("effective_time", "")
+        exp = a.get("expire_time", "")
+        eff_display = _format_alert_time(eff) if eff else ""
+        exp_display = _format_alert_time(exp) if exp else ""
+        inst_html = ""
+        if a.get("instruction"):
+            inst_items = "".join(
+                f'<li style="margin-bottom:4px;font-size:13px;color:#36454f;">{inst.strip()}</li>'
+                for inst in a["instruction"].split("\n") if inst.strip()
+            )
+            inst_html = f'<div style="margin-top:12px;padding:12px 14px;background:{a["bg"]};border-radius:6px;"><div style="font-size:12px;font-weight:700;color:{a["css_color"]};margin-bottom:6px;">📋 防御指南</div><ul style="margin:0;padding-left:18px;">{inst_items}</ul></div>'
+
+        alert_cards += f"""<div style="padding:18px 20px;margin-bottom:10px;background:#ffffff;border:1px solid #e8e8e8;border-left:4px solid {a['css_color']};border-radius:6px;">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+<span style="display:inline-block;padding:4px 10px;background:{a['css_color']};color:#fff;border-radius:999px;font-size:12px;font-weight:700;">{a['level']}</span>
+<span style="font-size:15px;font-weight:700;color:#36454f;">{a['emoji']} {a['title']}</span>
+</div>
+<div style="font-size:14px;color:#36454f;line-height:1.6;margin-bottom:10px;">{a.get('description', '')}</div>
+<div style="font-size:12px;color:#9aa3ad;">发布机构: {a.get('sender', '未知')} &nbsp;|&nbsp; 生效: {eff_display} &nbsp;|&nbsp; 失效: {exp_display}</div>
+{inst_html}
+</div>"""
+
+    # 当前天气速览
+    weather_overview = f"""<div style="padding:16px 20px;margin-bottom:6px;background:#f5f5f5;border:1px solid #d3d3d3;border-radius:6px;">
+<div style="font-size:13px;font-weight:700;color:#708090;margin-bottom:8px;">当前天气</div>
+<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+<span style="font-size:28px;">{weather_icon}</span>
+<span style="font-size:22px;font-weight:700;color:#36454f;">{temp_c:.0f}°C</span>
+<span style="font-size:14px;color:#708090;">{weather_desc}</span>
+</div>
+<div style="display:flex;gap:18px;margin-top:10px;flex-wrap:wrap;font-size:13px;color:#36454f;">
+<span>🌡 {dt['max_c']:.0f}° / {dt['min_c']:.0f}°</span>
+<span>💧 湿度 {humidity}%</span>
+<span>🌬 {wind_cn} {wind_speed:.0f} km/h</span>
+<span>👁 能见度 {visibility} km</span>
+</div>
+</div>"""
+
+    html = f"""<!DOCTYPE html>
+<html lang=zh-CN>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content='width=device-width,initial-scale=1'>
+<title>{city_name}极端天气预警</title>
+<style>
+    body {{ margin:0; padding:0; background:#f5f5f5; font-family:'DejaVu Sans','Microsoft YaHei','PingFang SC','Segoe UI',Arial,sans-serif; color:#36454f; }}
+    .shell {{ width:100%; background:#f5f5f5; padding:28px 0; }}
+    .container {{ max-width:640px; margin:0 auto; background:#ffffff; border:1px solid #d3d3d3; border-radius:8px; overflow:hidden; }}
+    .header {{ padding:28px 32px 22px; border-bottom:3px solid {accent}; }}
+    .kicker {{ margin:0 0 8px; font-size:12px; letter-spacing:1.6px; color:{accent}; font-weight:700; text-transform:uppercase; }}
+    .title {{ margin:0; font-size:22px; line-height:1.25; color:#36454f; font-weight:700; }}
+    .date {{ margin-top:8px; font-size:13px; color:#708090; }}
+    .section {{ padding:18px 32px 4px; }}
+    .footer {{ padding:18px 32px 24px; text-align:center; font-size:12px; color:#9aa3ad; border-top:1px solid #e8e8e8; }}
+    @media only screen and (max-width:680px) {{
+        .shell {{ padding:0; }}
+        .container {{ width:100%; border-radius:0; border-left:none; border-right:none; }}
+        .header, .section, .footer {{ padding-left:20px; padding-right:20px; }}
+    }}
+</style>
+</head>
+<body>
+<div class=shell>
+<div class=container>
+    <div class=header>
+        <div class=kicker>⚠ Extreme Weather Alert</div>
+        <h1 class=title>{city_name} · 极端天气预警</h1>
+        <div class=date>共 {len(alerts)} 条预警生效中 &nbsp;·&nbsp; {today_str}</div>
+    </div>
+    <div class=section>
+        {alert_cards}
+    </div>
+    <div class=section>
+        {weather_overview}
+    </div>
+    <div class=footer>数据来源: 和风天气 · weather-email</div>
+</div>
+</div>
+</body>
+</html>"""
+    return html
+
+
+def _format_alert_time(iso_str: str) -> str:
+    """将 ISO 时间字符串格式化为简洁中文格式"""
+    try:
+        ts = iso_str.replace("T", " ").split("+")[0].split("-")[0]
+        dt = datetime.strptime(ts.strip(), "%Y-%m-%d %H:%M")
+        import pytz as _pytz
+        local_tz = _pytz.timezone("Asia/Hong_Kong")
+        return dt.strftime("%m月%d日 %H:%M")
+    except Exception:
+        return iso_str.split("+")[0] if "+" in iso_str else iso_str

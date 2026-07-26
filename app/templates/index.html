@@ -24,6 +24,18 @@
     </div>
 </section>
 
+<section class="panel weather-panel">
+    <div class="panel-header">
+        <div>
+            <h2>天气预览</h2>
+            <p>{% if tasks %}{% set first = tasks|first %}{{ first.city_display_name or first.city }} · 实时天气{% else %}暂无任务，创建任务后将自动显示对应城市天气。{% endif %}</p>
+        </div>
+    </div>
+    <div id="weather-preview" class="weather-preview-container">
+        <div class="preview-empty">{% if tasks %}正在加载…{% else %}暂无任务{% endif %}</div>
+    </div>
+</section>
+
 <section class="panel">
     <div class="panel-header">
         <div>
@@ -103,6 +115,8 @@
             <div>
                 {% if log.status == 'success' %}
                 <span class="status status-on">成功</span>
+                {% elif log.status == 'alert' %}
+                <span class="status status-alert">预警</span>
                 {% else %}
                 <span class="status status-off">失败</span>
                 {% endif %}
@@ -115,4 +129,28 @@
     <div class="empty-state"><p>暂无发送记录。</p></div>
     {% endif %}
 </section>
+
+<script>
+(function() {
+    var previewEl = document.getElementById('weather-preview');
+    if (!previewEl) return;
+
+    function loadWeather(city) {
+        if (!city) return;
+        previewEl.innerHTML = '<div class="preview-loading">正在加载天气数据…</div>';
+        fetch('/api/weather-preview?city=' + encodeURIComponent(city))
+            .then(function(r) { return r.text(); })
+            .then(function(html) { previewEl.innerHTML = html; })
+            .catch(function() {
+                previewEl.innerHTML = '<div class="preview-error">加载失败，请稍后重试</div>';
+            });
+    }
+
+    {% if tasks %}
+    {% set first = tasks|first %}
+    var city = "{{ first.city | e }}";
+    if (city) loadWeather(city);
+    {% endif %}
+})();
+</script>
 {% endblock %}

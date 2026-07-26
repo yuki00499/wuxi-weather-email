@@ -53,6 +53,34 @@
 
     <section class="form-section">
         <div class="section-copy">
+            <h2>极端天气预警</h2>
+            <p>通过和风天气 API 定时检测官方预警，有预警时自动发送通知邮件。</p>
+        </div>
+        <div class="form-grid">
+            <label class="switch-field">
+                <input type="checkbox" name="alert_enabled" value="1" {% if task.alert_enabled %}checked{% endif %}>
+                <span>
+                    <strong>启用极端天气预警</strong>
+                    <small>启用后定时检测和风天气官方预警，发现预警自动发送通知邮件。</small>
+                </span>
+            </label>
+            <div class="field">
+                <label for="alert_api_host">和风天气 API Host</label>
+                <input type="text" id="alert_api_host" name="alert_api_host" value="{{ task.alert_api_host or '' }}" placeholder="abc123.qweatherapi.com">
+            </div>
+            <div class="field">
+                <label for="alert_api_key">和风天气 API KEY</label>
+                <input type="password" id="alert_api_key" name="alert_api_key" placeholder="{% if task.id %}留空则保持不变{% else %}请输入 API KEY{% endif %}">
+            </div>
+            <div class="field field-small">
+                <label for="alert_interval">检测间隔（分钟）</label>
+                <input type="number" id="alert_interval" name="alert_interval" min="5" max="360" value="{{ task.alert_interval or '30' }}">
+            </div>
+        </div>
+    </section>
+
+    <section class="form-section">
+        <div class="section-copy">
             <h2>发件邮箱</h2>
             <p>每个任务可以使用不同 SMTP 账号发送。</p>
         </div>
@@ -116,6 +144,7 @@
     <div class="sticky-actions" style="justify-content:space-between;">
         <div>
             <button type="submit" formaction="/tasks/{{ task.id }}/test-email" formmethod="POST" class="btn btn-secondary">发送测试邮件</button>
+            <button type="submit" formaction="/tasks/{{ task.id }}/check-alerts-now" formmethod="POST" class="btn btn-secondary">检测预警</button>
         </div>
         <div>
             <a href="/" class="btn btn-secondary">取消</a>

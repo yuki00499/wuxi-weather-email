@@ -6,10 +6,11 @@ import os
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from flask import Flask, flash, redirect, render_template, request, url_for
+from apscheduler.triggers.interval import IntervalTrigger
+from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 import pytz
 
-from app.email_service import build_html, send_email
+from app.email_service import build_alert_html, build_html, send_email
 from app.logging_config import setup_logging as _setup_logging
 from app.models import (
     TASK_DEFAULTS,
@@ -25,8 +26,9 @@ from app.models import (
 )
 from app.weather import (
     fetch_air_quality,
-    geocode_city,
+    fetch_qweather_alerts,
     fetch_weather,
+    geocode_city,
     weather_code_to_cn,
     weather_code_to_icon,
 )
@@ -44,6 +46,8 @@ if not _SECRET_KEY:
 app.secret_key = _SECRET_KEY
 
 scheduler = BackgroundScheduler(timezone=TZ)
+
+_sent_alert_ids: dict[int, set[str]] = {}
 
 
 # ── Core jobs ─────────────────────────────────────────────
@@ -88,6 +92,69 @@ def send_weather_job(task_id):
         return False, str(exc)
 
 
+def check_alert_job(task_id):
+    """Check for extreme weather alerts via QWeather and send if found."""
+    task = get_task(task_id)
+    if not task:
+        return False, f"任务 {task_id} 不存在"
+
+    if not int(task.get("alert_enabled", 0)):
+        return False, "预警未启用"
+
+    api_host = task.get("alert_api_host", "").strip()
+    api_key = task.get("alert_api_key", "").strip()
+    if not api_host or not api_key:
+        return False, "未配置和风天气 API"
+
+    city = task.get("city", "Wuxi")
+    city_name = task.get("city_display_name", "无锡")
+    task_name = task.get("name", f"任务 {task_id}")
+
+    log.info("Start alert check for %s - %s", task_name, city_name)
+    try:
+        lat, lon, _, _ = geocode_city(city)
+        alerts = fetch_qweather_alerts(lat, lon, api_host, api_key)
+
+        if alerts is None:
+            return False, "和风天气 API 获取失败"
+
+        if not alerts:
+            log.info("No active alerts for %s", task_name)
+            return False, "无预警"
+
+        # 去重: 检查是否已经发送过同样的预警
+        alert_ids = {a["id"] for a in alerts if a.get("id")}
+        if task_id in _sent_alert_ids and alert_ids == _sent_alert_ids[task_id]:
+            log.info("Alerts unchanged for %s, skip sending", task_name)
+            return False, "预警未变化，跳过发送"
+
+        _sent_alert_ids[task_id] = alert_ids
+
+        # 获取天气数据用于邮件
+        data = fetch_weather(lat, lon, forecast_days=1)
+        aqi_data = fetch_air_quality(lat, lon)
+        if aqi_data:
+            data["air_quality"] = aqi_data
+
+        html = build_alert_html(data, alerts, task)
+        send_email(
+            task,
+            html,
+            subject_extra=f"· ⚠ {alerts[0].get('event_type', '极端天气')} {alerts[0].get('level', '')}",
+        )
+        detail = "、".join(
+            f"{a.get('event_type', '')}{a.get('level', '')}"
+            for a in alerts[:3]
+        )
+        record_send_log(task_id, "alert", detail)
+        log.info("Alert sent for %s: %s", task_name, detail)
+        return True, detail
+    except Exception as exc:
+        record_send_log(task_id, "error", "", str(exc))
+        log.error("Alert check failed: %s - %s", task_name, exc)
+        return False, str(exc)
+
+
 def reschedule_jobs():
     """Rebuild all scheduler jobs from enabled tasks."""
     scheduler.remove_all_jobs()
@@ -108,6 +175,23 @@ def reschedule_jobs():
             hour,
             minute,
         )
+
+    for task in list_tasks():
+        if int(task.get("alert_enabled", 0)) and task.get("alert_api_host", "").strip():
+            interval = int(task.get("alert_interval", 30))
+            scheduler.add_job(
+                check_alert_job,
+                IntervalTrigger(minutes=interval, timezone=TZ),
+                args=[task["id"]],
+                id=f"weather_alert_{task['id']}",
+                name=f"Weather Alert - {task.get('name', task['id'])}",
+                replace_existing=True,
+            )
+            log.info(
+                "Scheduled alert check for %s every %d min",
+                task.get("name", task["id"]),
+                interval,
+            )
 
 
 def _job_id(task_id):
@@ -245,6 +329,106 @@ def test_email(task_id):
     return redirect(url_for("edit_task", task_id=task_id))
 
 
+@app.route("/tasks/<int:task_id>/check-alerts-now", methods=["POST"])
+def check_alerts_now(task_id):
+    """Check and send extreme weather alerts immediately."""
+    success, detail = check_alert_job(task_id)
+    if "预警未启用" in detail or "未配置" in detail or "跳过发送" in detail:
+        flash(detail, "error")
+    elif success:
+        flash(f"预警已发送：{detail}", "success")
+    else:
+        flash(f"预警检测失败：{detail}", "error")
+    return redirect(url_for("edit_task", task_id=task_id))
+
+
+@app.route("/api/weather-preview")
+def weather_preview():
+    """Return weather preview HTML for the configured city."""
+    city = request.args.get("city", "").strip()
+    if not city:
+        return '<div class="preview-error">请输入城市名称</div>'
+
+    try:
+        lat, lon, name, admin = geocode_city(city)
+    except ValueError as exc:
+        return f'<div class="preview-error">未找到城市: {city}</div>'
+    except Exception as exc:
+        log.warning("Geocoding failed for preview: %s", exc)
+        return '<div class="preview-error">查询失败，请检查网络</div>'
+
+    try:
+        weather_data = fetch_weather(lat, lon, forecast_days=7)
+        aqi_data = fetch_air_quality(lat, lon)
+    except Exception as exc:
+        log.warning("Weather fetch failed for preview: %s", exc)
+        return '<div class="preview-error">获取天气数据失败</div>'
+
+    cur = weather_data["current"]
+    daily_list = weather_data.get("daily", [])
+    daily_today = daily_list[0] if daily_list else {}
+    hourly_list = weather_data.get("hourly", [])
+
+    preview = {
+        "current": {
+            "weather_icon": weather_code_to_icon(cur["weather_code"]),
+            "weather_desc": weather_code_to_cn(cur["weather_code"]),
+            "temp_c": f"{cur['temp_c']:.0f}",
+            "feels_like_c": f"{cur['feels_like_c']:.0f}",
+            "humidity": cur["humidity"],
+            "wind_dir_text": cur["wind_dir_text"],
+            "wind_speed_kmh": f"{cur['wind_speed_kmh']:.0f}",
+            "uv_index": cur["uv_index"],
+            "visibility_km": f"{cur['visibility_km']:.1f}",
+        },
+        "daily_today": {
+            "max_c": f"{daily_today.get('max_c', 0):.0f}",
+            "min_c": f"{daily_today.get('min_c', 0):.0f}",
+            "sunrise": daily_today.get("sunrise", "--:--"),
+            "sunset": daily_today.get("sunset", "--:--"),
+            "precip_prob_max": daily_today.get("precip_prob_max", 0),
+        },
+        "hourly": [
+            {
+                "time": h["time"],
+                "weather_icon": weather_code_to_icon(h["weather_code"]),
+                "temp_c": f"{h['temp_c']:.0f}",
+            }
+            for h in hourly_list[:8]
+        ],
+        "daily": [
+            {
+                "date_label": d["date_label"],
+                "weather_icon": weather_code_to_icon(d["weather_code"]),
+                "max_c": f"{d['max_c']:.0f}",
+                "min_c": f"{d['min_c']:.0f}",
+            }
+            for d in daily_list[:4]
+        ],
+        "aqi_html": _make_aqi_html(aqi_data),
+    }
+
+    from datetime import datetime as dt_now
+    now_str = dt_now.now(TZ).strftime("%m-%d %H:%M")
+
+    city_name = name
+    if admin:
+        city_name = f"{name}, {admin}"
+
+    return render_template(
+        "_weather_preview.html",
+        data=preview,
+        city_name=city_name,
+        now_str=now_str,
+    )
+
+
+def _make_aqi_html(aqi_data):
+    if not aqi_data:
+        return "无数据"
+    return f"{aqi_data['icon']} {aqi_data['level']} {aqi_data['aqi']}"
+
+
 def _task_data_from_form(form, task_id=None):
     data = {
         "name": form.get("name", ""),
@@ -262,11 +446,19 @@ def _task_data_from_form(form, task_id=None):
         "send_minute": form.get("send_minute", "0"),
         "city": form.get("city", "Wuxi"),
         "city_display_name": form.get("city_display_name", "无锡"),
+        "alert_enabled": "1" if form.get("alert_enabled") == "1" else "0",
+        "alert_api_host": form.get("alert_api_host", ""),
+        "alert_api_key": form.get("alert_api_key", ""),
+        "alert_interval": form.get("alert_interval", "30"),
     }
     if task_id is not None and not data["smtp_password"]:
         old = get_task(task_id)
         if old:
             data["smtp_password"] = old.get("smtp_password", "")
+    if task_id is not None and not data["alert_api_key"]:
+        old = get_task(task_id)
+        if old:
+            data["alert_api_key"] = old.get("alert_api_key", "")
     return data
 
 

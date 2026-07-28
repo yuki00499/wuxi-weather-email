@@ -405,7 +405,7 @@ def weather_preview():
             }
             for d in daily_list[:4]
         ],
-        "aqi_html": _make_aqi_html(aqi_data),
+        "aqi": _make_aqi_info(aqi_data),
     }
 
     from datetime import datetime as dt_now
@@ -423,10 +423,26 @@ def weather_preview():
     )
 
 
-def _make_aqi_html(aqi_data):
+def _make_aqi_info(aqi_data):
     if not aqi_data:
-        return "无数据"
-    return f"{aqi_data['icon']} {aqi_data['level']} {aqi_data['aqi']}"
+        return {"html": "无数据", "css_class": "aqi-unknown"}
+    aqi_val = aqi_data["aqi"]
+    if aqi_val <= 20:
+        css_class = "aqi-good"
+    elif aqi_val <= 40:
+        css_class = "aqi-fair"
+    elif aqi_val <= 60:
+        css_class = "aqi-moderate"
+    elif aqi_val <= 80:
+        css_class = "aqi-poor"
+    elif aqi_val <= 100:
+        css_class = "aqi-bad"
+    else:
+        css_class = "aqi-very-bad"
+    return {
+        "html": f"{aqi_data['icon']} {aqi_data['level']} {aqi_data['aqi']}",
+        "css_class": css_class,
+    }
 
 
 def _task_data_from_form(form, task_id=None):

@@ -590,6 +590,16 @@ select:focus {
     color: var(--text-soft);
 }
 
+.preview-hero-label {
+    display: inline-block;
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
 .preview-section {
     padding: 14px 16px;
     border-bottom: 1px solid var(--border);
@@ -604,6 +614,24 @@ select:focus {
     font-size: 13px;
     font-weight: 700;
     color: var(--text-soft);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.preview-section-title::after {
+    content: "▾";
+    font-size: 10px;
+    transition: transform 0.15s;
+}
+
+.preview-section.collapsed > *:not(.preview-section-title) {
+    display: none;
+}
+
+.preview-section.collapsed .preview-section-title::after {
+    transform: rotate(-90deg);
 }
 
 .preview-detail-grid {
@@ -631,6 +659,51 @@ select:focus {
     font-weight: 700;
     color: var(--text);
     text-align: right;
+}
+
+/* AQI 色块 */
+.aqi-badge {
+    display: inline-block;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.aqi-good {
+    background: #e6f4ea;
+    color: #2d7d46;
+}
+
+.aqi-fair {
+    background: #fef9e7;
+    color: #8b7e28;
+}
+
+.aqi-moderate {
+    background: #fef3e8;
+    color: #c96f5d;
+}
+
+.aqi-poor {
+    background: #fdeaea;
+    color: #d9423a;
+}
+
+.aqi-bad {
+    background: #f3e5f5;
+    color: #7b3f8c;
+}
+
+.aqi-very-bad {
+    background: #f3e5f5;
+    color: #5c1d6e;
+}
+
+.aqi-unknown {
+    background: var(--surface-soft);
+    color: var(--text-muted);
 }
 
 .preview-hourly-scroll {
@@ -735,45 +808,45 @@ select:focus {
     border-color: #e0c8c8;
 }
 
-/* ── 主页天气查询面板 ── */
-.weather-panel .panel-header {
-    flex-wrap: wrap;
-    gap: 14px;
-}
-
-.weather-lookup {
+/* ── 城市标签切换 ── */
+.city-tabs {
     display: flex;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
 }
 
-.weather-lookup input {
-    width: 220px;
-    min-height: 38px;
-    padding: 8px 11px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--text);
+.city-tab {
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-soft);
     font: inherit;
-    font-size: 14px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.1s, color 0.1s, border-color 0.1s;
 }
 
-.weather-lookup input:focus {
-    outline: 2px solid rgba(54, 69, 79, 0.14);
+.city-tab:hover {
+    background: var(--surface-soft);
+    color: var(--text);
+}
+
+.city-tab.active {
+    background: var(--accent);
     border-color: var(--accent);
-}
-
-.weather-lookup .btn {
-    white-space: nowrap;
+    color: #fff;
 }
 
 @media (max-width: 640px) {
-    .weather-lookup {
+    .city-tabs {
         width: 100%;
+        margin-top: 8px;
+        overflow-x: auto;
+        padding-bottom: 4px;
     }
-    .weather-lookup input {
-        flex: 1;
-        width: auto;
+    .city-tab {
+        flex-shrink: 0;
     }
 }

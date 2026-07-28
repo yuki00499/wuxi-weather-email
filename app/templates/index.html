@@ -28,8 +28,11 @@
     <div class="panel-header">
         <div>
             <h2>天气预览</h2>
-            <p>{% if tasks %}{% set first = tasks|first %}{{ first.city_display_name or first.city }} · 实时天气{% else %}暂无任务，创建任务后将自动显示对应城市天气。{% endif %}</p>
+            <p>{% if tasks %}实时天气{% else %}暂无任务，创建任务后将自动显示对应城市天气。{% endif %}</p>
         </div>
+        {% if tasks %}
+        <div class="city-tabs" id="city-tabs"></div>
+        {% endif %}
     </div>
     <div id="weather-preview" class="weather-preview-container">
         <div class="preview-empty">{% if tasks %}正在加载…{% else %}暂无任务{% endif %}</div>
@@ -133,24 +136,69 @@
 <script>
 (function() {
     var previewEl = document.getElementById('weather-preview');
+    var tabsEl = document.getElementById('city-tabs');
     if (!previewEl) return;
+
+    var cache = {};
+    var activeCity = null;
+
+    {% if tasks %}
+    var cityList = [];
+    var seen = {};
+    {% for t in tasks %}
+    var c = "{{ t.city | e }}";
+    var d = "{{ (t.city_display_name or t.city) | e }}";
+    if (!seen[c]) {
+        seen[c] = true;
+        cityList.push({city: c, display: d});
+    }
+    {% endfor %}
+    {% endif %}
 
     function loadWeather(city) {
         if (!city) return;
         previewEl.innerHTML = '<div class="preview-loading">正在加载天气数据…</div>';
         fetch('/api/weather-preview?city=' + encodeURIComponent(city))
             .then(function(r) { return r.text(); })
-            .then(function(html) { previewEl.innerHTML = html; })
+            .then(function(html) {
+                cache[city] = html;
+                previewEl.innerHTML = html;
+            })
             .catch(function() {
                 previewEl.innerHTML = '<div class="preview-error">加载失败，请稍后重试</div>';
             });
     }
 
-    {% if tasks %}
-    {% set first = tasks|first %}
-    var city = "{{ first.city | e }}";
-    if (city) loadWeather(city);
-    {% endif %}
+    function switchTo(city) {
+        activeCity = city;
+        if (cache[city]) {
+            previewEl.innerHTML = cache[city];
+        } else {
+            loadWeather(city);
+        }
+        renderTabs();
+    }
+
+    function renderTabs() {
+        if (!tabsEl || cityList.length <= 1) return;
+        var html = '';
+        for (var i = 0; i < cityList.length; i++) {
+            var c = cityList[i];
+            var activeClass = c.city === activeCity ? ' active' : '';
+            html += '<button class="city-tab' + activeClass + '" data-city="' + c.city + '">' + c.display + '</button>';
+        }
+        tabsEl.innerHTML = html;
+        var buttons = tabsEl.querySelectorAll('.city-tab');
+        for (var j = 0; j < buttons.length; j++) {
+            buttons[j].addEventListener('click', function() {
+                switchTo(this.getAttribute('data-city'));
+            });
+        }
+    }
+
+    if (typeof cityList !== 'undefined' && cityList.length > 0) {
+        switchTo(cityList[0].city);
+    }
 })();
 </script>
 {% endblock %}
